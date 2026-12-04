@@ -337,7 +337,7 @@ Changes:
 | `hair_limit`, `hair_drive` | how far hair may swing; how much the head's own acceleration throws each chain |
 | `wind`, `breath`, `sway`, `brow` | idle wind, breathing, sway and brow motion |
 | `pitch_ease` | how much a nod eases off toward its ends |
-| `body` | `yaw`, `roll`: how much the torso follows the head; `breath`; `bust`: the chest spring. LivLiv writes 0 and stock players from 0.4 read it as 0; this fork follows the model, and `p01full` saves 0.7 |
+| `body` | `yaw`, `roll`: how much the torso follows the head; `breath`; `bust`: the chest spring. LivLiv writes 0 and stock players from 0.4 read it as 0; this fork follows the model, and `p01full` saves 1.0 |
 | `neck` | `twist`, `reach`: the neck twisting with the head |
 | `jaw` | the jaw drop for a model whose frames measured none |
 | `lattice` | the mesh lattice's cell in px, a whole number from 6 to 256 (4.1). Missing: `max(6, round(max(width, height) / 128))`. A full-body character keeps its head-and-chest density on its tall canvas with it: LivLiv writes 12 for 1536 × 3072, where the formula gives 24 |

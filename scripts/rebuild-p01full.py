@@ -163,7 +163,7 @@ def rebuild(lower_path: Path | None) -> None:
     rig["lattice"] = 12
     # the chest spring is off in upstream p01 (bust 0); this build keeps a soft one, the app's click feedback and
     # idle sway look better with it. Rebuilds must not drop it back to 0.
-    rig.setdefault("body", {})["bust"] = 0.7
+    rig.setdefault("body", {})["bust"] = 1.0
     for part in rig.get("parts", []):
         if "center" in part:
             part["center"] = [round(part["center"][0] + DX, 2), round(part["center"][1] + DY, 2)]

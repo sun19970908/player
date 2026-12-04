@@ -35,7 +35,7 @@ describe('featured characters', { skip: !ids.length && 'no characters/ here' }, 
       for (const e of raw.expressions || []) assert.deepEqual(LANGS.filter((l) => !e.label?.[l]), [], `${e.id}'s names`)
       for (const f of Object.values(raw.files || {}) as string[]) assert.ok(existsSync(join(dir, f)), f)
       // upstream turns the chest spring off for every featured character; this fork's p01full keeps one
-      assert.equal(raw.rig?.body?.bust ?? 0, id === 'p01full' ? 0.7 : 0, 'chest spring')
+      assert.equal(raw.rig?.body?.bust ?? 0, id === 'p01full' ? 1.0 : 0, 'chest spring')
       // the cover a page shows first: a WebP with alpha (VP8X), 512 x 768 (a full-body character's whole figure: 512 x
       // 1024), small enough to come well before the package
       const cover = readFileSync(join(dir, 'cover.webp'))
