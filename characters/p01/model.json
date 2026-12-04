@@ -521,17 +521,6 @@
    "depth": 0
   },
   {
-   "id": "eye_L_closed",
-   "texture": "textures/eye_L_closed.webp",
-   "x": 374,
-   "y": 344,
-   "w": 139,
-   "h": 110,
-   "group": "head",
-   "depth": 0,
-   "role": "lid_L"
-  },
-  {
    "id": "eye_L",
    "texture": "textures/eye_L.webp",
    "mask": "textures/eye_L_mask.webp",
@@ -576,17 +565,6 @@
    "h": 68,
    "group": "head",
    "depth": 0
-  },
-  {
-   "id": "eye_R_closed",
-   "texture": "textures/eye_R_closed.webp",
-   "x": 527,
-   "y": 322,
-   "w": 135,
-   "h": 107,
-   "group": "head",
-   "depth": 0,
-   "role": "lid_R"
   },
   {
    "id": "eye_R",
@@ -845,6 +823,28 @@
    "role": "expr",
    "expression": "x_1d1974",
    "brows": "redrawn"
+  },
+  {
+   "id": "eye_L_closed",
+   "texture": "textures/eye_L_closed.webp",
+   "x": 374,
+   "y": 344,
+   "w": 139,
+   "h": 110,
+   "group": "head",
+   "depth": 0,
+   "role": "lid_L"
+  },
+  {
+   "id": "eye_R_closed",
+   "texture": "textures/eye_R_closed.webp",
+   "x": 527,
+   "y": 322,
+   "w": 135,
+   "h": 107,
+   "group": "head",
+   "depth": 0,
+   "role": "lid_R"
   },
   {
    "id": "side_hair",
