@@ -315,7 +315,7 @@ Changes:
 | role | the layer | uses |
 |---|---|---|
 | `eye_L`, `eye_R` | an open eye with blank whites; it squashes onto the lid line as the eye closes | `mask` (the whites), `pivot` |
-| `lid_L`, `lid_R` | the closed eye (the lash line), under the open one | |
+| `lid_L`, `lid_R` | the closed eye (the lash line); keep it after the `expr` patches so a blink covers an expression's own open eyes too | |
 | `iris_L`, `iris_R` | an iris, moving inside the whites | `clip` (its `eye_*`), `range`, `pivot` |
 | `shine_L`, `shine_R` | a highlight over the iris | `range` |
 | `mouth` | the mouth | `frames` + `visemes` (closed, half, open at least), `pivot` |

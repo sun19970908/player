@@ -247,6 +247,16 @@ def rebuild(lower_path: Path | None) -> None:
                 l2["pivot"] = [round(l2["pivot"][0] + DX, 4), round(l2["pivot"][1] + DY, 4)]
         new_layers.append(l2)
     nm["layers"] = new_layers
+
+    # Closed lids draw after the expression patches. An expression's own eyes would otherwise stay open through a
+    # blink: the smitten patch's heart iris floated over a closed eye while the other eye blinked normally. Keep the
+    # lids under the hair and brows, but move them behind the last expr layer so a blink covers expression eyes too.
+    lids = [l for l in nm["layers"] if str(l.get("role", "")).startswith("lid_")]
+    last_expr = max((i for i, l in enumerate(nm["layers"]) if l.get("role") == "expr"), default=-1)
+    if lids and last_expr >= 0:
+        nm["layers"] = [l for l in nm["layers"] if l not in lids]
+        nm["layers"][last_expr + 1:last_expr + 1] = lids
+
     (DST / "model.json").write_text(json.dumps(nm, ensure_ascii=False, indent=1), encoding="utf-8")
 
     comp = Image.new("RGBA", (W, H), (0, 0, 0, 0))
