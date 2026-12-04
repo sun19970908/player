@@ -47,7 +47,7 @@ describe('format check', () => {
 })
 
 describe('rig', () => {
-  it('keeps the chest spring off whatever the model saved', () => {
+  it('keeps the chest spring the model saved', () => {
     const model = readModel(JSON.parse(readFileSync(new URL('./fixtures/example-k01.model.json', import.meta.url), 'utf8')))
     assert.ok(model.rig!.body!.bust! > 0, 'the fixture saves one')
     // the model's fields without the GPU: each layer stands in for what buildLayer makes of it
@@ -56,7 +56,7 @@ describe('rig', () => {
     })
     const build = (p as unknown as { build: (m: ModelDef, imgs: unknown[], k: undefined, built: unknown[]) => void }).build
     build.call(p, model, model.layers.map(() => ({ main: {}, frames: [] })), undefined, [])
-    assert.equal(p.rig.body.bust, 0)
+    assert.equal(p.rig.body.bust, model.rig!.body!.bust, 'the chest spring follows the model')
     assert.equal(p.rig.body.yaw, model.rig!.body!.yaw ?? 0.35, 'the rest of rig.body is the model\'s')
   })
 })

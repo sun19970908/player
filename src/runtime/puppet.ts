@@ -927,10 +927,10 @@ export class Puppet {
       }
     }
     this.tuning = ownTuning(model)
-    // the chest spring (rig.body.bust) is off for every model, as on livliv.ai: a value saved in a model is not applied.
-    // Breathing stays, with the chest lift every other figure has
+    // the chest spring (rig.body.bust) follows the model; a model that saved 0 (all livliv.ai builds since 2025-11)
+    // stays still. Breathing is separate, with the chest lift every other figure has
     this.rig = { ...defaultRig(), ...(model.rig || {}), hair: { ...defaultRig().hair, ...(model.rig?.hair || {}) },
-      body: { ...defaultRig().body, ...(model.rig?.body || {}), bust: 0 } }
+      body: { ...defaultRig().body, ...(model.rig?.body || {}) } }
     this.expr = {}
     this.resetMouth(); this.talkLeft = 0
     this.fb = model.anchors.body ? fullBody(model.anchors, model.canvas) : null
