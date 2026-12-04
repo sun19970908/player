@@ -29,7 +29,7 @@ describe('featured characters', { skip: !ids.length && 'no characters/ here' }, 
       assert.ok(raw.version <= FORMAT_VERSION)
       // a full-body character lists the feature, so that a player before 0.5 refuses it rather than drawing it wrong
       assert.deepEqual(raw.requires ?? [], raw.anchors?.body ? ['full_body'] : [])
-      assert.equal(raw.meta?.license?.id, { p01: 'CC-BY-NC-SA-4.0', p02: 'CC-BY-NC-SA-4.0', p03: 'LicenseRef-Third-Party-Character' }[id] ?? 'LicenseRef-LivLiv-Samples')
+      assert.equal(raw.meta?.license?.id, { p01: 'CC-BY-NC-SA-4.0', p01full: 'CC-BY-NC-SA-4.0', p02: 'CC-BY-NC-SA-4.0', p03: 'LicenseRef-Third-Party-Character' }[id] ?? 'LicenseRef-LivLiv-Samples')
       assert.equal(raw.meta?.watermark?.kind, 'livliv')  // the LivLiv logo, in the corner only
       assert.equal(raw.meta?.watermark?.center, false)
       for (const e of raw.expressions || []) assert.deepEqual(LANGS.filter((l) => !e.label?.[l]), [], `${e.id}'s names`)

@@ -13,6 +13,8 @@
 
 署名：「Kujira：上善无形、ZipZipPipe（CC BY-NC-SA 4.0）；模型：LivLiv」。这是非官方的社区角色，与 DeepSeek 无关。
 
+`p01full`（Kujira Full）是基于 `p01`（Kujira）制作的全身改模衍生版本，同样遵循 CC BY-NC-SA 4.0 协议，保留上述原作者署名。
+
 ## Pen（p03）
 
 基于粉丝角色「咕咕嘎嘎」（Gugu Gaga penguin），由贱兔死顺盖根据《明日方舟：终末地》（鹰角网络）里的管理员创作；也参考了一张标有 "GUGA" 的手办照片，制作者不明。
@@ -35,6 +37,8 @@ Based on the community "whale girl" (鲸鱼娘):
 These two folders are under CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/), not the LivLiv Featured Characters License. LivLiv adapted them into layered, rigged models with AI, from two existing pictures. Kujira's nine further expressions (puffed cheeks, speechless, surprised, wink, laughing, wronged, smug, sleepy, smitten) are adaptations LivLiv drew with AI, under the same CC BY-NC-SA 4.0.
 
 Credit: "Kujira: 上善无形, ZipZipPipe (CC BY-NC-SA 4.0); model by LivLiv". This is an unofficial community character, not connected with DeepSeek.
+
+`p01full` (Kujira Full) is a full-body derivative based on `p01` (Kujira), under the same CC BY-NC-SA 4.0 licence with the attribution above preserved.
 
 ## Pen (p03)
 
