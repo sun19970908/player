@@ -2,7 +2,7 @@
 
 A lightweight 2.5D character player for the web. `Player` animates a LivLiv model (a `.livliv` package, or its folder:
 `model.json` and `textures/`) on a `<canvas>` with WebGL2; VRM and PNGTuber characters play on the same API through
-`@livliv-dev/player/body`. The core has no dependencies (~110 KB minified, ~44 KB gzipped, the renderer and the idle motion included).
+`@livliv-dev/player/body`. The core has no dependencies (~147 KB minified, ~57 KB gzipped, the renderer and the idle motion included).
 Lip sync and face tracking are separate imports, so you only ship them if you use them.
 
 > Install it with `npm install @livliv-dev/player`, or build it from this repository (see [Building](#building)).
@@ -36,7 +36,7 @@ sena/
 
 The format is open: [FORMAT.md](FORMAT.md), with a JSON Schema in [`schema/`](schema/). Packages exported before
 November 2026 (`export.zip`: `model.json` says `livemaker-puppet`, version 3, and every image is there twice) still
-load, as they are ([FORMAT-v3.md](FORMAT-v3.md)).
+load, as they are ([FORMAT-v3.md](docs/FORMAT-v3.md)).
 
 - `load()` takes the URL of a `.livliv` file, of `model.json`, or of its folder. Image paths are read relative to
   `model.json`, so the folder can live anywhere: your server, a CDN, another origin.
@@ -72,11 +72,12 @@ new Player(canvas: HTMLCanvasElement, options?: PlayerOptions)
 | `maxPixelRatio` | `2` | drawing-buffer pixels per CSS pixel at most; `1` saves power on high-DPI screens |
 | `autoplay` | `true` | start the frame loop at once |
 | `renderWhenHidden` | `false` | keep drawing (and calling `onFrame`) while the canvas is out of view, for a live output or a recording; the browser still slows a tab in the background |
+| `maxFrameRate` | no limit | draw at most this many frames a second: `30` on a 60 Hz screen draws every other frame, about half the work (phones, battery, several characters on a page). The motion keeps to the clock, only shown less often. At least `16` (less counts as 16: from there no frame is longer than the idle motion's 0.1 s step); `0` or `Infinity`: no limit. A VRM character's hair (three-vrm's spring bones) swings by frames, so it swings differently when capped; a LivLiv character's keeps to the clock |
 | `parameterProfile` | none | a response profile for the final pose, see [Response profiles](#response-profiles) |
 | `lang` | the browser's | the language `expressions[].label` is picked in (a BCP 47 tag: `en`, `ja`, `zh-TW` …) |
 | `partsSeed` | none | a seed for the soft parts' twitches and the touch reaction's draws: every load twitches at the same moments and draws the same (tests, recordings). Also `player.partsSeed`, from the next load |
 
-`idle`, `followPointer`, `renderWhenHidden` and `parameterProfile` can also be changed later on the player.
+`idle`, `followPointer`, `renderWhenHidden`, `maxFrameRate` and `parameterProfile` can also be changed later on the player.
 
 `new Player()` throws where WebGL2 cannot start: the browser has none or has it turned off, or the canvas already draws
 in 2D. `Player.isSupported()` asks first, so a page can say so or show a picture instead.
@@ -187,7 +188,7 @@ not a number counts as the default.
 - `setExpression(id, weight = 1): boolean`: eases over to that expression (ids from `expressions`; `null` = neutral).
   Returns false for an id the model doesn't have.
 - `expressions[].hotkey`: the key a LivLiv model's owner suggests for that expression, `"1"` to `"9"`, when the model
-  names one. VRM and PNGTuber characters have none. See [Keys](#keys-and-obs-livliv-devplayerkeys).
+  names one. VRM and PNGTuber characters have none. See [Streaming](#streaming).
 - `act(action, strength = 1)`: a short move over whatever else drives the character: `'nod'`, `'shake'`, `'tilt'`, `'hop'`, `'shy'`.
 - `setAway(on)`: dozes (eyes closed, head down, a slow breath, expressions hidden), easing in, until `setAway(false)`.
 - `lookAt(x, y)`: looks toward a point, each -1..1 from the canvas center (y up), and keeps looking there instead
@@ -196,7 +197,7 @@ not a number counts as the default.
 
 ### Feel settings: `tuning` and `setTuning()`
 
-A model carries its owner's feel settings (`tuning` in model.json), each a factor with 1 the default. The player plays
+A model carries its owner's feel settings (`tuning` in model.json): factors with 1 the default, and effects, off by default. The player plays
 the character with them; `player.tuning` gives them as they play now (a frozen copy), and `setTuning(changes)` changes
 some while it plays, without loading it again, so an editor's sliders show at once:
 
@@ -229,12 +230,25 @@ keeps only the feel settings this player plays (each a valid number from 0 up), 
 | `partsEar` | `parts_ear` | ears' swing and twitches, on top of `parts` (at most 2 together); 0 off |
 | `partsCheek` | `parts_cheek` | cheeks' press, pull and touch reaction, on top of `parts` (at most 2 together); 0 off |
 | `partsMass` | `parts_mass` | soft masses' sway, breath lift and talk dip, on top of `parts` (at most 2 together); 0 off |
+| `lashBounce` | `lash_bounce` | the eyelashes' small bounce at the end of a blink, on a model with lid curves |
+| `shading` | `shading` | light and shade as the head and body turn: a gloss over the bangs, shade on the far cheek and the far side of the body, a little depth in the eye sockets |
+| `bangsShadow` | `bangs_shadow` | the bangs' soft shadow on the forehead |
+| `relief` | `relief` | depth as the head turns: the face's (none on a model with keyforms, which draw the turn themselves), and the shoulders' twist |
+| `fullBodyWave` | `full_body_wave` | a full-body model's hem waves and flares (a skirt layer of its own drapes), and its waist leans into a turn |
+| `hairWave` | `hair_wave` | the hair's left and right sides move on their own, with a wave along the strands |
+| `talkCoupling` | `talk_coupling` | eyes, brows and cheeks move a little with the mouth while talking and smiling |
+| `eyeJelly` | `eye_jelly` | the eyes' give when the head moves fast |
+| `eyeShine` | `eye_shine` | a switch, 1 on: the eye highlights follow the gaze, twinkle and stay on the iris through a half-blink, on a model without hair chains too |
 
-A value is a number from 0 to 10, as in a model file (above 10 counts as 10); `undefined` or `null` puts a setting back to
-the model's own.
+The last nine are effects (format 4.3), off unless the model or the page turns them on: not set is 0, so a model that
+names none of them plays as it did with 0.6. 1 is the designed strength and 1.5 the most (more counts as 1.5);
+`eyeShine` is a switch. None plays on a mascot (`profile.id` `mascot`).
+
+`setTuning` takes a number from 0 up, and above 10 counts as 10 (a model file keeps to 0–10, and its own values play as
+written); `undefined` or `null` puts a setting back to the model's own.
 A name that is no setting, or a value that is no number from 0 up, throws a `TypeError` and changes nothing. Each
-`load()` starts again from the new character's own settings. At 1 (or not set) a setting changes nothing: a model
-without `tuning` plays as it always has. Changing `turn`, `nod`, `fringe` or `hairRest` on a model with keyforms
+`load()` starts again from the new character's own settings. At 1 (or not set) a setting other than the effects
+changes nothing: a model without `tuning` plays as it always has. Changing `turn`, `nod`, `fringe` or `hairRest` on a model with keyforms
 measures its key poses again before the next frame, so it draws exactly as it would loaded with those settings.
 
 ### Soft parts
@@ -334,11 +348,17 @@ grey smear for a few frames of every blink. Either way a frame with the eyes ope
 - `play()`, `pause()`, `playing`. The loop also skips drawing while the canvas is scrolled out of view (unless `renderWhenHidden`).
 - `resize()`: draws now at the canvas's current size. Only needed after resizing a paused player.
 - `maxPixelRatio`: as the option, and it can be changed at any time.
+- `maxFrameRate`: as the option (`Infinity` when there is no limit), and it can be changed at any time, on every kind of
+  player. Pause, play and an off-screen canvas work as without it.
 - `blinkHandover`: blinks without a see-through iris, `true` by default; `false` blinks as 0.5 did (see [Blinks](#blinks)).
   Kept across loads. `Player` only: VRM and PNGTuber characters blink their own way.
 - `snapshot()`: the pose as it is now, as a PNG data URL (with the mark).
 - `getPose()`, `onFrame`, `renderPose()`: the pose as drawn, to record it or show it again, see [Recorded poses](#recorded-poses).
-- `getAnchor('head' | 'body')`: where the head or the torso was drawn, see [Attachment points](#attachment-points).
+- `getAnchor('head' | 'body' | 'eyes' | 'crown')`: where the head, torso, eye center or crown was drawn, see [Attachment points](#attachment-points).
+- `toggles`, `setToggles(patch)`: the model's toggle slots (a hat, glasses: FORMAT.md §7) as they are, `{ id: on }`, and
+  switching them, `setToggles({ hat: true })`. Apart from the expressions; switching one of a group on switches the
+  group's others off, and a slot the model does not declare is left alone. A playing player fades them in 0.18 s, a
+  paused one switches at once. `model.toggles` lists the slots (`id`, `group`, `defaultOn`, `label`, `hotkey`).
 - `canvasToModel(x, y)`: a point on the canvas (CSS px from its top left) in the model's own px, as the last frame drew it.
 - `poke(x, y, strength = 1)`: a flick at a point in the model's px: the swinging pieces near it are thrown (a tap on a twin
   tail). Returns how many it moved: none on a model without any.
@@ -408,28 +428,11 @@ the way livliv.ai shows it, so screenshots and recordings of the canvas carry it
 The mark is part of the package's licence (`meta.license`), not a lock: the player draws what the package asks for and
 has no switch to hide it. A package without it is exported from a paid plan.
 
-## Keys, and OBS: `@livliv-dev/player/keys`
+## Streaming
 
-Keyboard shortcuts, for a page that wants them: nothing listens until it calls `bindKeys()`, and a page that never
-imports this entry plays exactly as before. The digits show the model's expressions by their `hotkey` (a model that
-names none: its expressions in order); the digit of the one these keys showed, pressed again, goes back to none, and so
-does `0`. Letters you pick play actions. It works for `Player` and `BodyPlayer`.
-
-```js
-import { bindKeys } from '@livliv-dev/player/keys'
-
-const unbind = bindKeys(player, { actions: { q: 'nod', w: 'shake', e: 'tilt', r: 'hop' } })
-// later: unbind()
-```
-
-Options: `target` (where to listen, default `window`), `expressions: false` (leave the digits alone, and free them for
-actions), and `actions` (one character per key, either case, to `'nod'`, `'shake'`, `'tilt'`, `'hop'` or `'shy'`).
-A key held down repeats nothing, keys with Ctrl, Meta or Alt are left alone, and so are keys typed into an input,
-textarea, select or anything editable. The entry is about 1 KB and shares no code with the others.
-
-**In OBS.** A Browser Source gets keys only while you interact with it (right-click it, *Interact*), and OBS's own
-hotkeys don't reach the page. To switch expressions live during a stream, use
-[VTuber Stage](https://github.com/livliv-dev/vtuber-stage), which has hotkeys and an OBS output.
+The player has no hotkeys of its own. To stream a character, with hotkeys and an OBS output, use
+[VTuber Stage](https://github.com/livliv-dev/vtuber-stage), which is built on this player. A page that wants keys of
+its own can pair `expressions[].hotkey` with `setExpression()`.
 
 ## Lip sync: `@livliv-dev/player/voice`
 
@@ -464,6 +467,71 @@ is the playback volume; at 0 the clip still plays on time and the mouth still mo
 are the mouth's opening and the vowel now, for a meter. `speech.stream` is the voice as it plays, after the volume, a
 `MediaStream` for a call or a recording: null before `unlock()`, then the same stream until `dispose()`, which ends it.
 It has this speech's voice only, nothing else the page plays.
+
+The mouth shuts on the hum of m, n and ng in a clip (not in live audio: telling a hum from a quiet vowel takes 150 ms of
+what comes after it). A WAV that streams in is measured against how loud this voice's last few clips were until enough
+of it has come, so its first second opens the mouth as wide as the rest. An `<audio>` / `<video>` element's mouth waits
+for the speakers' output latency (Bluetooth adds 100-250 ms) so it moves with what is heard; the microphone and a
+stream are read as they come.
+
+### A clip's text
+
+Give a clip its text and the mouth follows the line's syllables: each one's vowel (o, u round; i, e spread, briefly in
+the middle of the vowel; a and the rest as open as the sound is loud) and the lips shut before b, p, m and f.
+
+```js
+speech.say('/tts/reply-1.mp3', { text: '今天也是粉色的心情哦。' })
+speech.say(response, { text, lang: 'zh-CN', onEnd: () => {} }) // with the hooks
+```
+
+- **Chinese for now.** `lang` is a BCP 47 tag (`zh`, `zh-TW`, …); without it, text with Chinese characters and no kana
+  is taken as Chinese. Text in another language is ignored: the mouth follows the sound, as without text. Numbers and
+  clock times are read out in Chinese (2万 as 两万, 10:30 as 十点三十); a line with a word in Latin letters (LivLiv, AI)
+  is left to the sound. The characters' readings come from Unicode CLDR's; the reader and its table (17 KB gzipped)
+  load the first time Chinese text comes.
+- **The sound has the last word.** The syllables are laid onto the clip's sound; where they do not fit it (another
+  line, a different reading of a word), the mouth follows the sound alone. On Chinese lines from voices it was not
+  tuned on, 94 % of right lines were used and 83 % of wrong ones refused.
+- **When.** The text is used when all of the clip's sound, and its syllables, are in before it starts being heard: a
+  file decoded whole, a `Blob`, a WAV that downloads faster than it plays. A WAV still streaming in once it is heard
+  keeps the mouth from its sound. A clip decoded whole is worked out before it is scheduled (some 10-25 ms for a
+  6 s line), so its start is not held up while it plays. Clips longer than 20 s are left to the sound.
+- **Your own syllables.** `syllables` instead of `text` gives a reading of your own, or another language's:
+  `{ v, close?, onset?, pause?, w? }` per syllable, with `v` its vowel (`a`, `ə`, `o`, `u`, `i`, `e`, `ü`), `close`
+  `'lips'` (b, p, m) or `'teeth'` (f, v), `onset` `'vowel'`, `'soft'` (m, n, l, r) or `'consonant'` (the default),
+  `pause` true where a pause comes before it, and `w` its length against the others (default 1). `syllablesOf(text,
+  lang)` gives a line's, to look at or change first.
+
+### A clip's mouth ahead of time
+
+`mouthTrack(samples, sampleRate, options)` works out the mouth that `say()` gives a clip with its text, without
+playing it: for a video made frame by frame from a voice you have as samples (one channel of floats, as decoded, at
+`sampleRate`). `options` take `text`, `lang` or `syllables` as `say()` does.
+
+```js
+import { mouthTrack } from '@livliv-dev/player/voice'
+
+const samples = audioBuffer.getChannelData(0), rate = audioBuffer.sampleRate
+const track = await mouthTrack(samples, rate, { text: '今天也是粉色的心情哦。' })
+if (track) {
+  const f = t * track.fps                    // t: seconds into the clip
+  const i = Math.min(Math.floor(f), track.open.length - 1), j = Math.min(i + 1, track.open.length - 1), k = f - i
+  params.mouthOpen = track.open[i] + (track.open[j] - track.open[i]) * k
+  params.vowel = track.vowel[i] + (track.vowel[j] - track.vowel[i]) * k
+}
+```
+
+- It resolves to `{ fps, open, vowel }`: 100 frames a second from the clip's first sample, `open` the mouth's opening
+  (0..1, leading the sound by 30 ms) and `vowel` its shape (-1 round .. 1 wide). `say()` eases linearly between two
+  frames, as above.
+- It resolves to `null` where `say()` would follow the sound alone: text it does not read, syllables that do not fit
+  the sound, a silent clip, or one over 20 s. Make the mouth from the sound then (the runtime's `envelope` and
+  `vowelTrack`; `say()` also shuts it on the hum of m, n and ng).
+- `cue`: for the clips of one voice in order, the voice's balance as `say()` carries it from one clip to the next: a
+  `VowelCue` from `@livliv-dev/player/runtime` as it stands before this clip (the one your own `vowelTrack` of the
+  clips before it has carried). It is read, not changed. Without it, the clip is taken as the voice's first.
+- Like `say()` with a clip's text, it loads the reader, its table and the aligner the first time it is called (about
+  18 KB gzipped).
 
 ## Face tracking: `@livliv-dev/player/tracking`
 
@@ -628,7 +696,7 @@ reading them takes Live2D's proprietary Cubism Core, under its own licence.
 
 The renderer and the motion modules underneath `Player` and `BodyPlayer`, for code that runs its own frame loop and
 drives them itself (livliv.ai does): `Puppet`, `IdleDriver`, `LivelyIdle` (`IDLE_STYLE`, `pointAt`), `ActionPlayer`,
-`TalkMotion`, `FaceTracker` (`LOST_AFTER`, `V`, `loadFaceModel`), `VoiceMeter`, `SpeechPlayer` (`envelope`), the face
+`TalkMotion`, `FaceTracker` (`LOST_AFTER`, `V`, `loadFaceModel`), `VoiceMeter`, `SpeechPlayer` (`envelope`, `vowelTrack`), the face
 traces (`synthTrace` …), `readModel` with `LIMITS` and `keyformsFit`, the full-body framing (`fitBox`, `Fit`), the mark's
 drawing (`brand`), and their types.
 
@@ -692,7 +760,7 @@ These limits are `LIMITS` in `src/runtime/format.ts`; the largest model LivLiv h
 A VRM is looked through before three.js's glTF loader parses it (`VRM_LIMITS` in `@livliv-dev/player/vrm`): a binary glTF, with
 nothing outside itself (a file naming an outside URL is refused, so it cannot make the page fetch anything), 32 MB of
 JSON, 16 777 216 vertices, pictures of 8192 px a side and 536 870 912 pixels in all, read from their headers before they are
-decoded. Security reports: [SECURITY.md](SECURITY.md).
+decoded. Security reports: [SECURITY.md](.github/SECURITY.md).
 
 ## Format version
 
@@ -726,6 +794,42 @@ const info = await player.load('/models/standing.livliv')
 if (info.fullBody) player.view.fit = 'whole'   // the whole figure, on a tall canvas
 ```
 
+## Importing layered characters from other tools (`@livliv-dev/player/import`)
+
+Experimental: the formats this entry reads and how it reads them may change in 0.7.x.
+
+An optional entry with no dependencies (about 42 KB gzipped; the core entry is the same with or without it). It turns a
+layered character made with another tool into a standard LivLiv package (format 4.3) that plays on `Player`. It reads:
+
+- part lists with their part PNGs: `rig.json`, `rig_manifest.json`, `rig_config.json`, `manifest.json`, `project.json`
+- `model.js` descriptors, read as data (never run)
+- `.k2d` and `.mbtk` packs, and layered `.psd` files (8 or 16 bits per channel)
+- a folder or ZIP of part PNGs with no list (the order comes from numbered file names, or from the part names)
+- a `.livliv`, passed through as it is
+
+```js
+import { Player } from '@livliv-dev/player'
+import { loadAny, importModel, packLivLiv } from '@livliv-dev/player/import'
+
+const player = new Player(document.querySelector('canvas'))
+const { info, imported, report } = await loadAny(player, fileOrUrl)  // plays right away
+const livlivBlob = await packLivLiv(imported)                        // save it as a standard .livliv ZIP
+```
+
+- `loadAny(player, source, options?)`: imports `source` and loads it into `player`. A source is a URL, a `File` / `Blob`
+  (`.livliv`, `.zip`, `.k2d`, `.psd`, `.mbtk`), a `FileList` (a picked folder), or a `Map<string, Blob>`.
+- `importModel(source, options?)`: returns `{ format, modelJson, model, files, report }`, checked by `readModel()`;
+  imported characters carry `watermark: { kind: 'none' }`. `options`: `signal`, `onProgress`, `name`,
+  `includeBackground` (default `false`), `enableEffects`, `enableSoftParts`, `enableToggles`, `enableChains` (all
+  default `true`), and `imageOps` (for Node).
+- `packLivLiv(imported)`: packs `imported.files` into a standard `.livliv` ZIP `Blob`.
+- `detectFormat(files)`: which kind of package a file map is (`format`) and where its list is (`entryFile`).
+- Limits as in `Player`: from a URL, only files under the list's folder on the same origin, 256 MB in all; at most 512
+  parts, an 8192 px canvas, images of 8192 px a side, and a budget of pixels to decode and make. Past one, a `LivLivError`
+  with code `too-large`.
+- From a clone of this repository: `node scripts/import-to-livliv.mjs <folder|file> -o out.livliv [--report]`, and the
+  drag-and-drop page `example/import.html`.
+
 ## Browser support
 
 WebGL2 and ES2023: Chrome / Edge 97+, Firefox 104+, Safari 15.4+. Tested on current desktop Chromium, Firefox and WebKit;
@@ -735,7 +839,7 @@ not yet on phones or in in-app WebViews.
 
 ```sh
 npm install
-npm run build          # dist/: index.js, body.js, png.js, vrm.js, tracking.js, voice.js (ES modules), chunks/ and types/
+npm run build          # dist/: index.js, body.js, png.js, vrm.js, tracking.js, voice.js, runtime.js, import.js (ES modules), chunks/ and types/
 ```
 
 Examples: serve this repository's folder with any static server (for example `python3 -m http.server`) and open
@@ -757,7 +861,7 @@ output.pause()                                     // another player with the sa
 output.renderPose(frames[i], 1 / 30, [1080, 1920])
 ```
 
-A `PlaybackPose` is `{ params, move, expr, view }`: the final params (the idle motion, drivers, actions and the
+A `PlaybackPose` is `{ params, move, expr, view, toggles? }`: the final params (the idle motion, drivers, actions and the
 response profile done), the picture's `move` (`x`, `y` shares of the canvas, y up, and a scale `s`, with actions and
 the talking bob in it), each expression's weight as shown (0..1) and the view. It is a copy, safe to keep or send as
 JSON.
@@ -808,7 +912,7 @@ A profile is read when it is assigned, and the getters give a copy: to change on
 
 ## Attachment points
 
-`getAnchor('head' | 'body')` says where the head or the torso was drawn in the last frame, to put something on the
+`getAnchor('head' | 'body' | 'eyes' | 'crown')` says where the head, torso, eye center or crown was drawn in the last frame, to put something on the
 character that follows it (a hat, a sticker, a name tag): `{ x, y, rotation, scale }`, with `x`, `y` shares of the
 canvas from its top left, `rotation` in radians (clockwise) and `scale` a width that fits there (about the head's, or
 the shoulders' for the torso) as a share of the canvas's width. Call it after a frame, in `onFrame` for one. It is null

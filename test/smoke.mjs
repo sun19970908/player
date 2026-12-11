@@ -147,6 +147,8 @@ if (engine) {
     check(x.nextTask === true && x.releasedTold === 0 && x.reuse === 'released', `released: gone next task ${x.nextTask}, the canvas says ${x.reuse}`)
     check(x.remount.lost === false && x.remount.loaded === true && x.remount.share > 0.05, `unmount and mount in one task: ${JSON.stringify(x.remount)}`)
     if (engine === 'firefox') check(x.withRelease.lost === false, '40 players came and went with release: the one that stays stays')
+    const mb = await page.evaluate(() => window.runMarkBoxes())
+    check(mb.cases > 400 && !mb.stray.length && !mb.overlap.length && mb.early, `the mark paints only inside its boxes (${mb.cases} cases); a bad maxFrameRate throws before WebGL${mb.stray.length || mb.overlap.length || !mb.early ? `: ${JSON.stringify(mb)}` : ''}`)
     await page.goto(`http://127.0.0.1:${server.address().port}/test/bodies.html`)
     await page.waitForFunction(() => typeof window.runBodies === 'function')
     for (const kind of ['player', 'png']) {
@@ -252,6 +254,14 @@ try {
       && s.next.turn === 1 && s.next.mouth === 1
     if (!setOk) failed++
     console.log(`${setOk ? 'ok  ' : 'FAIL'} setTuning() draws as a load with the same settings: ${s.plain.set.join('/')} px differ (${s.plain.moved.join('/')} from the character's own); with keyforms (${kf}) ${s.keyforms.set.join('/')} px (keys ${s.keyforms.keys[1]}), set back ${s.keyforms.back.join('/')} px, a frame ${s.keyforms.ms[0]} ms, with the keys measured again ${s.keyforms.ms[1]} ms${setOk ? '' : `: ${JSON.stringify(s)}`}`)
+  }
+
+  // the mark's boxes (see runMarkBoxes)
+  {
+    const r = await page.evaluate(() => window.runMarkBoxes())
+    const ok = r.cases > 400 && !r.stray.length && !r.overlap.length && r.early
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} the mark paints only inside its boxes: ${r.cases} cases (3 marks, 11 sizes, pixel ratio 1-3 with 1.5 and 2.625, the logo's eye open and shut, 5 texts incl. stacked accents, Thai tone marks, CJK and emoji), the boxes at most ${(r.share * 100).toFixed(1)} % of a frame; a bad maxFrameRate throws before WebGL starts${ok ? '' : `: ${JSON.stringify(r)}`}`)
   }
 
   // the advanced entry (see runRuntime)
@@ -399,15 +409,61 @@ try {
     if (!ok) failed++
     console.log(`${ok ? 'ok  ' : 'FAIL'} hostile soft parts (${id}): loads in ${r.hostile.ms} ms (${r.plain.ms} ms without), plays ${r.hostile.parts} of 8 canvas-wide ears, a frame ${r.hostile.frame} ms (${r.plain.frame} ms without); every kind at its limits (masks, pins, cuts) loads in ${r.every.ms} ms, plays ${r.every.parts}, a frame ${r.every.frame} ms${r.hostile.error || r.every.error ? `: ${r.hostile.error ?? ''} ${r.every.error ?? ''}` : ''}`)
   }
+  // the soft parts' code, a chunk of its own (see partsCode), each time on a new page that has not fetched it: a model
+  // without soft parts never asks for it; one with them, when it does not come, is refused (unreachable) and the model
+  // before stays; a player disposed while it comes takes nothing of it; once it comes, the model plays
+  {
+    const modelOf = (i) => JSON.parse(readFileSync(join(chars, i, 'model.json'), 'utf8'))
+    const withParts = ids.find((i) => modelOf(i).rig?.parts?.length), plain = ids.find((i) => modelOf(i).rig?.parts == null) ?? ids[0]
+    const CODE = /\/dist\/chunks\/parts-[^/]*\.js$/, said = []
+    const fresh = async (hold) => {
+      const p = await browser.newPage(), asked = []
+      p.on('request', (q) => { if (CODE.test(q.url())) asked.push(q.url()) })
+      p.on('pageerror', (e) => said.push(e.message))
+      await p.route(CODE, hold)
+      await p.goto(`http://127.0.0.1:${server.address().port}/test/smoke.html`)
+      await p.waitForFunction(() => typeof window.partsCode === 'object')
+      return { p, asked }
+    }
+    const step = (p, name, arg) => p.evaluate(([n, a]) => window.partsCode[n](a), [name, arg])
+    const a = await fresh((route) => route.abort())
+    const plainName = await step(a.p, 'plain', plain), plainAsked = a.asked.length
+    await step(a.p, 'start', `../characters/${withParts}.livliv`)
+    const refused = await step(a.p, 'end')
+    await a.p.unroute(CODE)
+    await step(a.p, 'start', `../characters/${withParts}/`)
+    const again = await step(a.p, 'end')  // (whether a browser asks again for a module that failed is its own: not checked)
+    await a.p.close()
+    let letGo
+    const held = new Promise((go) => { letGo = go })
+    const b = await fresh(async (route) => { await held; await route.continue() })
+    await step(b.p, 'plain', plain)
+    await step(b.p, 'start', `../characters/${withParts}/`)
+    for (let t = 0; !b.asked.length && t < 400; t++) await new Promise((r) => setTimeout(r, 25))
+    const heldAsked = b.asked.length
+    await step(b.p, 'dispose')
+    letGo()
+    const disposed = await step(b.p, 'end')
+    await step(b.p, 'plain', plain)
+    await step(b.p, 'start', `../characters/${withParts}/`)
+    const plays = await step(b.p, 'end')
+    await b.p.close()
+    const name = modelOf(withParts).name
+    const ok = !!withParts && plainAsked === 0 && /^unreachable: LivLiv: could not load the player's code for soft parts/.test(refused.said)
+      && refused.model === plainName && refused.covers > 0.05 && heldAsked === 1 && /^AbortError/.test(disposed.said) && disposed.layers === 0
+      && disposed.model !== name && /^loaded with [1-9]/.test(plays.said) && plays.model === name && plays.covers > 0.05 && !said.length
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} the soft parts' code: ${plain} asked for it ${plainAsked} times; ${withParts} while it does not come: "${refused.said}", ${refused.model} kept (covers ${(refused.covers * 100).toFixed(1)} %), the next load ${again.said.split(':')[0]}; disposed while it comes: ${disposed.said.split(':')[0]}, ${disposed.layers} layers and ${disposed.model} as its model; once it comes ${plays.said}${said.length ? `; page errors ${said.join(' | ')}` : ''}`)
+  }
 
-  // @livliv-dev/player/keys on a real Player (see runKeys)
+  // `hotkey` on player.expressions (see runHotkeys)
   {
     const id = ids.find((i) => i === 'k01') ?? ids[0]
-    const k = await page.evaluate((a) => window.runKeys(a), id)
+    const k = await page.evaluate((a) => window.runHotkeys(a), id)
     const ok = k.without.every((x) => x === 'id+label+labels') && k.withKeys.every((x) => x === 'id+label+labels+hotkey')
-      && k.hotkeys.join() === '1,2,3,4' && k.did.join() === 'expr shy,expr null,expr sad,expr null,nod,nod'
+      && k.hotkeys.join() === '1,2,3,4'
     if (!ok) failed++
-    console.log(`${ok ? 'ok  ' : 'FAIL'} keys (${id}): entries without hotkeys ${k.without[0]}, with ${k.withKeys[0]}; hotkeys ${k.hotkeys.join(' ')}; the keys did ${k.did.join(', ')}`)
+    console.log(`${ok ? 'ok  ' : 'FAIL'} hotkeys (${id}): entries without hotkeys ${k.without[0]}, with ${k.withKeys[0]}; hotkeys ${k.hotkeys.join(' ')}`)
   }
 
   // the blink hand-over's switch on Player (see runBlinkSwitch)
@@ -419,6 +475,25 @@ try {
       && b.on[0] === true && b.on[1] === true && b.on[2] === hold && b.slit > 0 && b.open === 0 && b.back === 0
     if (!ok) failed++
     console.log(`${ok ? 'ok  ' : 'FAIL'} player.blinkHandover (${id}): on by default (blink hold ${hold} s), off ${JSON.stringify(b.off)}, kept across a load (${b.kept}); off moves ${b.slit} px of nearly shut eyes and ${b.open} px of open ones; back on differs by ${b.back} px`)
+  }
+
+  // a part to switch, through a load that fails and one with continueMotion (see runToggleKeep)
+  {
+    const id = ids.find((i) => i === 'v01'), other = ids.find((i) => i === 'd01') ?? ids[0]
+    if (id) {
+      const r = await page.evaluate(([a, b]) => window.runToggleKeep(a, b), [id, other])
+      const ok = r.off > 0 && r.refused.every((x) => x === true) && r.failed === 'too-large' && r.kept[0] === '{"side":true}' && r.kept[1] === 0 && r.carried[0] === '{"side":false}' && r.carried[1] === 0
+      if (!ok) failed++
+      console.log(`${ok ? 'ok  ' : 'FAIL'} a part switched (${id}): off on a paused player changes ${r.off} values at once, wrong calls refused ${JSON.stringify(r.refused)}; a load of ${other} that fails (${r.failed}) keeps ${r.kept[0]}, ${r.kept[1]} values differ; loaded again with continueMotion ${r.carried[0]}, ${r.carried[1]} values differ`)
+    }
+  }
+
+  // the hair's light on a see-through canvas (see runGloss): it shows, and no pixel has more colour than alpha
+  for (const id of ['d01', 'f05', 'k02', 'v01'].filter((i) => ids.includes(i))) {
+    const r = await page.evaluate((a) => window.runGloss(a), id)
+    const ok = r.lit > 0 && r.over === 0
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} the hair's light (${id}) changes ${r.lit} values; ${r.over} pixels with more colour than alpha`)
   }
 
   // a model that breaks while it is built (see runKeep): the character before stays, to the pixel

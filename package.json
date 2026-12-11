@@ -1,6 +1,6 @@
 {
   "name": "@livliv-dev/player",
-  "version": "0.6.2",
+  "version": "0.7.2",
   "description": "LivLiv Player: a lightweight 2.5D character player for the web, with lip sync and webcam face tracking. Plays LivLiv, VRM and PNGTuber characters; WebGL2, no dependencies in the core.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/livliv-dev/player#readme",
@@ -30,7 +30,7 @@
     "API.md",
     "CHANGELOG.md",
     "FORMAT.md",
-    "FORMAT-v3.md",
+    "docs/FORMAT-v3.md",
     "schema",
     "LICENSE",
     "NOTICE"
@@ -64,13 +64,13 @@
       "types": "./dist/types/src/vrm.d.ts",
       "import": "./dist/vrm.js"
     },
-    "./keys": {
-      "types": "./dist/types/src/keys.d.ts",
-      "import": "./dist/keys.js"
-    },
     "./runtime": {
       "types": "./dist/types/src/runtime.d.ts",
       "import": "./dist/runtime.js"
+    },
+    "./import": {
+      "types": "./dist/types/src/import.d.ts",
+      "import": "./dist/import.js"
     }
   },
   "peerDependencies": {
@@ -102,7 +102,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && vite build && tsc -p tsconfig.build.json && node scripts/dts-extensions.mjs && node scripts/pack-characters.mjs",
+    "build": "rm -rf dist && vite build && vite build --mode import && tsc -p tsconfig.build.json && node scripts/dts-extensions.mjs && node scripts/pack-characters.mjs",
     "test:types": "node test/types.mjs",
     "check": "tsc -p tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --import ./test/ts.mjs --test \"test/*.test.ts\"",

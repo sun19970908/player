@@ -1,7 +1,7 @@
 # The previous format: `livemaker-puppet`, version 3
 
 Packages exported from livliv.ai before format 4 (November 2026) are this format. Players read it forever, as it is.
-This page says how it differs from [format 4](FORMAT.md), for anyone holding such a package; the meaning of the rig,
+This page says how it differs from [format 4](../FORMAT.md), for anyone holding such a package; the meaning of the rig,
 anchors and layer fields is the same.
 
 A v3 package is a ZIP made of the character's folder, files at its root, with more in it than a player needs:
@@ -35,7 +35,7 @@ Fields a v3 file carries that players do not read: `params` (a Cubism-style para
 `input.glasses`, and on some hand-rigged layers `pin`, `field`, `root`, `band`.
 
 Fields added to format 4 later are read from a v3 file when it has them
-([FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43)): the soft parts, `rig.parts`, under the same names, and the
+([FORMAT.md](../FORMAT.md#appendix-e-soft-parts-rigparts-43)): the soft parts, `rig.parts`, under the same names, and the
 soft parts' strengths in `tuning` under v3's names, as its other tuning fields are:
 
 | format 4 | v3 |

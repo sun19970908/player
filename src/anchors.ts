@@ -1,5 +1,5 @@
 /** A rendered attachment point. Coordinates are shares of the canvas, from its top left. */
-export type AnchorName = 'head' | 'body'
+export type AnchorName = 'head' | 'body' | 'eyes' | 'crown'
 export type AttachmentAnchor = {
   x: number; y: number
   /** Clockwise radians in the rendered canvas. */

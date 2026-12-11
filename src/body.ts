@@ -5,7 +5,8 @@
 // the idle motion, the drivers, actions, expressions); the Body turns it into its own picture.
 import { projectedAnchor, type AnchorName, type AttachmentAnchor } from './anchors'
 export type { AnchorName, AttachmentAnchor } from './anchors'
-import { pickLabel, type Labels } from './runtime/format'
+import { pickLabel } from './runtime/format'
+import type { Labels } from './runtime/model'
 import { defaultParams, defaultTuning, type Params } from './runtime/params'
 import { LivLivError, PlayerBase, aborted, contextGone, readBody, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
 import type { Seen } from './follow'

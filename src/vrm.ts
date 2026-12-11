@@ -257,14 +257,18 @@ export class VrmBody implements Body {
     p.project(this.camera)
     this.headAt = { x: (p.x + 1) / 2, y: (1 - p.y) / 2 }
     // attachment points: the posed bones, through the same camera
-    for (const name of ['head', 'body'] as const) {
-      const bone = name === 'head' ? b.head : b.chest ?? b.spine
+    for (const [name, bone, yOff, rx] of [
+      ['head', b.head, this.frame.height * 0.075, this.frame.height * 0.1],
+      ['body', b.chest ?? b.spine, 0, this.frame.height * 0.2],
+      ['eyes', b.head, this.frame.height * 0.085, this.frame.height * 0.055],
+      ['crown', b.head, this.frame.height * 0.15, this.frame.height * 0.1],
+    ] as const) {
       if (!bone) { delete this.anchors[name]; continue }
       const point = (x: number): [number, number] => {
-        const p = bone.localToWorld(new THREE.Vector3(x, name === 'head' ? this.frame.height * .075 : 0, 0)).project(this.camera)
+        const p = bone.localToWorld(new THREE.Vector3(x, yOff, 0)).project(this.camera)
         return [(p.x + 1) / 2, (1 - p.y) / 2]
       }
-      this.anchors[name] = projectedAnchor(point(0), point(this.frame.height * (name === 'head' ? .1 : .2) * s), h / w)
+      this.anchors[name] = projectedAnchor(point(0), point(rx * s), h / w)
     }
   }
 

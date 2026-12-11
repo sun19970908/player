@@ -5,12 +5,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { GROUPS, LIMITS } from '../src/runtime/format'
-import { Puppet } from '../src/runtime/puppet'
+import { bare as noGpu } from './headless'
 import { ownTuning } from '../src/runtime/params'
+import { partsGains } from '../src/runtime/parts-gain'
+import { loadParts } from '../src/runtime/puppet'
 import {
   CHEEK, CHEEK_REACH, EAR, EAR_EVERY, EVERY_RANGE, MASS, MASS_BAND, MASS_PAIR, MASS_SCALED, PART_FIELDS, PARTS_GAIN_MAX, SoftRig, TWITCH_PUSH,
   CAP_WAYS, DENT_MAX, DENT_R, FOLD_SHARE, HOLD_LOST, MIN_PRESS, REACT_IN, REACT_OUT, capAlong, cheekField, dentNorm, dragCap, fieldOf, foldCap, lobeAt, meshSlope, maskAt, massField, moveVertices, partsGain, pullSlopes,
-  partsGains, reactionExpression, readParts, seeded, sharedAt, spineField, stepReaction, vertexData, withinBudget, type Cheek, type Ear, type Mass,
+  reactionExpression, readParts, seeded, sharedAt, spineField, stepReaction, vertexData, withinBudget, type Cheek, type Ear, type Mass,
   REACT_GAP, REACT_HOLD_AFTER, REACT_MANY_FROM, REACT_POKE_FROM, REACT_POOL_MAX, reactionDraw, reactionIds, reactionOn, reactionPick, reactionRun, stepReactions, type ReactFace,
   type Part, type ShiftRun,
 } from '../src/runtime/parts'
@@ -1084,10 +1086,7 @@ describe('the touch reaction by gesture', () => {
 })
 
 describe('a model without soft parts', () => {
-  /** a Puppet's motion fields, no GPU: enough for carryMotion and stepReaction */
-  const bare = (o: Record<string, unknown> = {}) => Object.assign(Object.create(Puppet.prototype), {
-    chains: {}, chainRuns: [], lastHead: {}, drive: {}, body: {}, fbm: {}, sway: {}, crouch: 0, dip: 0, expr: {}, smileShown: 0,
-    soft: null, reactFaces: [], pressN: 0, pv: {}, ...o })
+  const bare = (o: Record<string, unknown> = {}) => Object.assign(noGpu(), o)
   const shy = () => [{ id: 'shy', shown: 0.8, going: false }]
 
   it('runs none of the touch reaction: it reads nothing of it, and shows none', () => {
@@ -1114,7 +1113,8 @@ describe('a model without soft parts', () => {
     assert.equal(other.runFace, null)
   })
 
-  it('carryMotion filters missing faces; stepReaction hides while away and allows smile when smileChosen is on', () => {
+  it('carryMotion filters missing faces; stepReaction hides while away and allows smile when smileChosen is on', async () => {
+    await loadParts()  // (cheeks set by hand: a load of a model with them fetches their code first)
     const was = bare({ reactFaces: [{ id: 'shy', shown: 0.8, going: false }, { id: 'pout', shown: 0.5, going: true }], pressN: 2, runFace: null })
     const next = bare({ soft: { shifts: [{ kind: 'cheek' }] }, model: { expressions: [{ id: 'shy' }] } })
     next.carryMotion(was)
@@ -1169,6 +1169,17 @@ describe('moving the vertices', () => {
   it('nothing at rest: the arrays are left as they are', () => {
     const rig = new SoftRig([belly(), parts([cheek()]).got[0], read([ear()]).ears[0]], 512, 0)
     for (const R of rig.runs) assert.ok(move(R, at(R, [[400, 620], [512, 900], [250, 100]])).every((x) => x === 0))
+  })
+})
+
+describe('the soft parts\' code', () => {
+  it('is parts.ts, a chunk of its own: asked for once, by every load of a model with soft parts', async () => {
+    const a = loadParts(), b = loadParts()
+    assert.equal(a, b)
+    const code = await a
+    assert.equal(code.readParts, readParts)
+    assert.equal(code.SoftRig, SoftRig)
+    assert.equal(await loadParts(), code)
   })
 })
 

@@ -85,10 +85,25 @@ export function drawMarkText(g: CanvasRenderingContext2D, w: number, h: number, 
   const c = cornerSpot(w, h, top, px)
   g.save()
   g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = c.text * 0.25
-  g.font = `600 ${c.text}px system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = c.top ? 'top' : 'bottom'
+  markTextFont(g, c.text, c.top)
   g.fillStyle = 'rgba(255,255,255,.85)'
   g.fillText(text, c.right, c.y)
   g.restore()
+}
+
+function markTextFont(g: CanvasRenderingContext2D, size: number, top: boolean) {
+  g.font = `600 ${size}px system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = top ? 'top' : 'bottom'
+}
+
+/** how far drawMarkText's text reaches above and below the line it is set on, in px: as the font measures it (stacked
+ *  accents and tone marks go far above a line), undefined where the browser does not measure ink */
+let ruler: CanvasRenderingContext2D | null | undefined
+function markTextInk(text: string, size: number, top: boolean): [number, number] | undefined {
+  ruler ??= (typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d') as CanvasRenderingContext2D | null
+  if (!ruler) return
+  markTextFont(ruler, size, top)
+  const m = ruler.measureText(text), up = m.actualBoundingBoxAscent, down = m.actualBoundingBoxDescent
+  return Number.isFinite(up) && Number.isFinite(down) ? [up, down] : undefined
 }
 
 const SPRITE_PAD = 4  // room for the dark line around the logo
@@ -128,4 +143,42 @@ export function drawWatermark(g: CanvasRenderingContext2D, w: number, h: number,
   const cw = Math.min(w, h) * center, ch = cw * LOGO_BOX[3] / LOGO_BOX[2]
   g.drawImage(centerLogo(cw, ch, ms), (w - cw) / 2 - SPRITE_PAD, h * centerY - ch / 2 - SPRITE_PAD)
   drawCornerLogo(g, w, h, ms, px, top)
+}
+
+/** @internal (the mark's own drawing; not part of the public API.) Where a mark can paint in a w × h frame: boxes [x, y,
+ *  width, height] in whole pixels (y down), inside the frame and apart from each other, with room to spare for the
+ *  shadows. Outside them the drawer leaves every pixel transparent. 'watermark': drawWatermark's (the logo over the
+ *  character, the corner one); 'logo': drawCornerLogo's; 'text': drawMarkText's `text`, a band across the frame (how wide
+ *  the text runs is the font's; how high, as it measures). `px` and `top`: as cornerSpot */
+export function markBoxes(mark: 'watermark' | 'logo' | 'text', w: number, h: number, px = 1, top = false, text = '') {
+  const c = cornerSpot(w, h, top, px)
+  const out: number[][] = []
+  const add = (x0: number, y0: number, x1: number, y1: number) => {
+    const b = [Math.max(0, Math.floor(x0)), Math.max(0, Math.floor(y0)), Math.min(w, Math.ceil(x1)), Math.min(h, Math.ceil(y1))]
+    if (b[2] > b[0] && b[3] > b[1]) out.push(b)
+  }
+  if (mark === 'text') {
+    // a line of text either side of the line it is set on, and as far as the text's ink reaches past that (stacked
+    // marks), with its shadow (blur a quarter of its size, reaching up to twice that); unmeasured: the frame's height
+    const line = c.text * 2.5 + 2, shadow = c.text * 0.25 * 2 + 2, ink = text ? markTextInk(text, c.text, c.top) : [0, 0]
+    if (ink) add(0, Math.min(c.y - line, c.y - ink[0] - shadow), w, Math.max(c.y + line, c.y + ink[1] + shadow))
+    else add(0, 0, w, h)
+  } else {
+    // the logo's box (its strokes stay inside LOGO_BOX) and its shadow, blur 0.12 of its height
+    const lw = c.logo * LOGO_BOX[2] / LOGO_BOX[3], bottom = c.top ? c.y + c.logo : c.y, pad = c.logo * 0.3 + 2
+    add(c.right - lw - pad, bottom - c.logo - pad, c.right + pad, bottom + pad)
+  }
+  if (mark === 'watermark') {
+    // the sprite of the logo over the character, where drawWatermark puts it, and a pixel either side of it
+    const { center, centerY } = WATERMARK
+    const cw = Math.min(w, h) * center, ch = cw * LOGO_BOX[3] / LOGO_BOX[2]
+    const x = (w - cw) / 2 - SPRITE_PAD, y = h * centerY - ch / 2 - SPRITE_PAD
+    add(x - 2, y - 2, x + Math.ceil(cw) + SPRITE_PAD * 2 + 2, y + Math.ceil(ch) + SPRITE_PAD * 2 + 2)
+  }
+  // two that meet become the box around both: no pixel lies in two boxes (drawn twice, it would blend twice)
+  if (out.length === 2) {
+    const [a, b] = out
+    if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) out.splice(0, 2, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])
+  }
+  return out.map(([x0, y0, x1, y1]) => [x0, y0, x1 - x0, y1 - y0] as [number, number, number, number])
 }

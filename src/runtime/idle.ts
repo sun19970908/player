@@ -22,8 +22,8 @@
 // read as the whole picture tilting). The 'turn' style is the follow of before (the head up to
 // ~25-30 degrees, the eyes all the way); the idle under the webcam keeps it, so the params while tracking are exactly
 // what they were
-import { blinkOpen, blinkOver } from './params'
-import type { Params, Puppet } from './puppet'
+import { blinkOpen, blinkOver, type Params } from './params'
+import type { Puppet } from './puppet'
 
 const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
@@ -384,5 +384,40 @@ export class LivelyIdle {
     const near = q.on && t - a.moved < 0.3 ? 1 - smoothstep(1, 2.2, q.d) : 0
     return Math.min(0.7, 0.4 * smoothstep(0.35, 0.9, a.y) + 0.3 * smoothstep(1.5, 5, a.speed) + 0.15 * near
       + 0.45 * env(t - a.notice, 0.08, 0.25, 0.35) + 0.2 * env(t - a.back, 0.15, 0.3, 0.5) + 0.12 * a.soft)
+  }
+}
+
+/** the classic idle: a few sines and a first-order follow. The player's own (livliv.ai's
+ *  pages use a livelier one) */
+export class IdleDriver {
+  nextBlink = 2; blinkT = -1; look = { x: 0, y: 0 }
+  blinkRate = 1
+  /** how long each blink holds the eyes shut (s): BLINK_HOLD goes with Puppet.blinkHandover; 0: as before */
+  blinkHold = 0
+  nextSaccade = 1; gaze = { x: 0, y: 0 }
+  apply(P: Params, t: number, dt: number) {
+    P.breath = 0.5 + 0.5 * Math.sin(t * 2.1)
+    if (this.blinkT < 0 && t > this.nextBlink) this.blinkT = 0
+    if (this.blinkT >= 0) {
+      // fast close (75 ms), shut for blinkHold, slower open (120 ms): reads as a natural blink
+      this.blinkT += dt
+      P.eyeLOpen = P.eyeROpen = blinkOpen(this.blinkT, this.blinkHold)
+      if (blinkOver(this.blinkT, this.blinkHold)) { this.blinkT = -1; this.nextBlink = t + (1.8 + Math.random() * 3.8) / Math.max(0.2, this.blinkRate) }
+    }
+    // eyes lead the head: quick saccades toward the pointer, head follows slower
+    if (t > this.nextSaccade) {
+      this.gaze = { x: this.look.x + (Math.random() - 0.5) * 0.25, y: this.look.y * 0.8 + (Math.random() - 0.5) * 0.2 }
+      this.nextSaccade = t + 0.6 + Math.random() * 1.6
+    }
+    P.eyeBallX += (Math.max(-1, Math.min(1, this.gaze.x * 1.2)) - P.eyeBallX) * Math.min(1, dt * 18)
+    P.eyeBallY += (Math.max(-1, Math.min(1, this.gaze.y)) - P.eyeBallY) * Math.min(1, dt * 18)
+    const tx = this.look.x * 20 + Math.sin(t * 0.7) * 3.5, ty = this.look.y * 13 + Math.sin(t * 0.9) * 2
+    P.angleX += (tx - P.angleX) * Math.min(1, dt * 3)
+    P.angleY += (ty - P.angleY) * Math.min(1, dt * 3)
+    P.angleZ += (Math.sin(t * 0.5) * 3 - this.look.x * 4 - P.angleZ) * Math.min(1, dt * 2)
+    P.bodyX += (this.look.x * 4 + Math.sin(t * 0.33) * 1.5 - P.bodyX) * Math.min(1, dt * 2)
+    P.bodyZ += (Math.sin(t * 0.41 + 1) * 1.2 - P.bodyZ) * Math.min(1, dt * 2)
+    const bt = this.look.y > 0.4 ? 0.5 : 0
+    P.browLY += (bt - P.browLY) * Math.min(1, dt * 4); P.browRY = P.browLY
   }
 }

@@ -8,18 +8,36 @@
 //  - local contrast: the mouth closes a little between syllables instead of hanging open through a phrase
 //  - leads the sound by 30 ms, as lips do
 //  - with it, the vowel (vowel.ts): which mouth shape the sound makes, o / u round or i / e wide
+//  - the mouth shuts on a nasal murmur (m, n, ng: nasal.ts)
+//  - a sentence that streams in is measured against this voice's usual loudness until enough of it has come: its
+//    first second opens the mouth as wide as the rest, not less
+//  - a sentence that comes with its text: its syllables laid onto the sound give the vowel shapes and the lips shut
+//    before b, p, m, f (align.ts, loaded the first time), when they fit it and all of the sound is in before it starts
+//    being heard; else the mouth follows the sound alone. A sentence decoded whole is worked out before it is scheduled,
+//    not while it starts
 // A sentence may come with hooks (a stage running several characters): told when it starts being heard and when it has been
 // heard to the end, by the same clock as the mouth. Chat passes none and plays exactly as before.
 
 import { VowelCue, vowelTrack } from './vowel'
+import { Murmur } from './nasal'
+import type { Syllable } from './syllables'
+
+let align: typeof import('./align') | undefined, aligning: Promise<void> | undefined
+/** align.ts, loaded the first time a sentence comes with its text: a page that never gives one does not download it */
+function loadAlign() { return aligning ??= import('./align').then((m) => { align = m }) }
 
 const FPS = 100 // envelope frames per second
 const LEAD = 3  // frames (30 ms) the mouth leads the sound
 const SETTLE = 10 + LEAD + 2 // last frames of what has arrived that the next piece may still change (local contrast)
+const USUAL = 50  // voiced frames a streaming sentence's own loudness is worth against the voice's usual one
+const KEEP = 9    // sentences the voice's usual loudness is taken from (their median)
 const RATE = 24000 // the voices' sample rate: the context runs at it (not on WebKit), so the pieces of a sentence join sample-exact
 
 type Piece = { at: number; from: number; n: number; src: AudioBufferSourceNode; over?: boolean } // context time, samples
-type Clip = { pieces: Piece[]; rate: number; x: Grow; env: Float32Array; vowel: Float32Array; envDone: number; vowelDone: number; complete?: boolean; hooks?: ClipHooks; started?: boolean }
+type Clip = { pieces: Piece[]; rate: number; x: Grow; env: Float32Array; vowel: Float32Array; envDone: number; vowelDone: number; complete?: boolean; hooks?: ClipHooks; started?: boolean
+  raw: { env: Float32Array; vowel: Float32Array } // the track from the sound, before the nasal murmurs shut the mouth
+  murmur: Murmur; shut: number[] /* frames a murmur shuts */; usual: number /* the voice's usual loudness while it streams in, 0 for a whole one */; told?: boolean
+  streamed: boolean; syl?: Syllable[] | null /* its text's syllables, until tried */; text?: boolean /* the track is the text's */ }
 /** one queued sentence, as its caller hears about it: onStart when its first sound reaches the listener, then exactly
  *  one of onEnd (heard to the end) or onFail (no sound came, its download broke off, or stop() dropped it) */
 export type ClipHooks = { onStart?: () => void; onEnd?: () => void; onFail?: () => void }
@@ -36,6 +54,7 @@ export class SpeechPlayer {
   private pending = 0                              // clips still coming in
   private watchdog = 0
   private cue = new VowelCue() // the voice's own balance, carried from one sentence to the next
+  private levels: number[] = [] // the loudness of the last few sentences (envelope's reference)
   private out: GainNode | null = null              // every piece plays through it: the volume
   private volume = 1
   private capture: MediaStreamAudioDestinationNode | null = null
@@ -84,21 +103,38 @@ export class SpeechPlayer {
 
   get busy() { return this.pending > 0 || this.clips.length > 0 }
 
-  /** queue one sentence; it plays right after the ones before it, from its first piece on */
-  enqueue(url: string | Response, hooks?: ClipHooks) {
+  /** queue one sentence; it plays right after the ones before it, from its first piece on. `text`: its syllables (they
+   *  may come later), for a sentence decoded whole */
+  enqueue(url: string | Response, hooks?: ClipHooks, text?: Syllable[] | Promise<Syllable[] | null> | null) {
     this.unlock()
     const ctx = this.ctx
     if (!ctx) { hooks?.onFail?.(); return }
     const h = hooks && { ...hooks } // its own: the same hooks queued twice are two sentences
     if (h) this.owed.add(h)
     const gen = this.gen, coming = new Incoming(url, ctx, this.loads.signal)
+    const said: { syl?: Syllable[]; clip?: Clip } = {}
+    if (text) Promise.all([text, loadAlign()]).then(([syl]) => {
+      if (!Array.isArray(syl) || !syl.length || gen !== this.gen) return
+      said.syl = syl
+      const c = said.clip
+      if (c && c.syl === undefined) { c.syl = syl; if (c.complete && this.clips.includes(c)) this.show(c) }
+    }, () => {})
     this.pending++
     this.order = this.order.then(async () => {
       let clip: Clip | null = null
-      for (let x; (x = await coming.next()) && gen === this.gen;) clip = this.play(clip, x, coming.rate, h)
+      for (let x; (x = await coming.next()) && gen === this.gen;) {
+        clip = this.play(clip, x, coming.rate, h, coming.streamed, said.syl)
+        said.clip ??= clip
+      }
       if (gen !== this.gen) return // stop() has told its hooks
       this.pending--
-      if (clip) { clip.complete = true; if (coming.failed) this.settle(h, false); this.update(clip); this.retire(clip) }
+      if (clip) {
+        const whole = clip.complete // decoded whole: worked out already
+        clip.complete = true
+        if (coming.failed) this.settle(h, false)
+        if (!whole) this.update(clip)
+        this.retire(clip)
+      }
       else this.settle(h, false) // no sound came
       this.check()
     })
@@ -150,20 +186,24 @@ export class SpeechPlayer {
     return ctx.currentTime - (ctx.outputLatency || 0) - (ctx.baseLatency || 0)
   }
 
-  /** schedule the next piece of a sentence (the first one starts its clip) */
-  private play(clip: Clip | null, x: Float32Array, rate: number, hooks?: ClipHooks): Clip {
+  /** schedule the next piece of a sentence (the first one starts its clip; one not streamed is all of it) */
+  private play(clip: Clip | null, x: Float32Array, rate: number, hooks?: ClipHooks, streamed = false, syl?: Syllable[]): Clip {
     const ctx = this.ctx!
-    const c = clip ?? { pieces: [], rate, x: new Grow(), env: new Float32Array(0), vowel: new Float32Array(0), envDone: 0, vowelDone: 0, hooks }
+    const none = new Float32Array(0)
+    const c = clip ?? { pieces: [], rate, x: new Grow(), env: none, vowel: none, envDone: 0, vowelDone: 0, hooks, raw: { env: none, vowel: none },
+      murmur: new Murmur(), shut: [], usual: streamed ? this.usual() : 0, streamed, syl }
     if (!clip) this.clips.push(c)
+    const from = c.x.n
+    c.x.push(x)
+    if (!streamed) { c.complete = true; this.update(c) } // all of it: its track (its text's too) before it is scheduled
     const buf = ctx.createBuffer(1, x.length, c.rate), src = ctx.createBufferSource()
     buf.getChannelData(0).set(x)
     const at = Math.max(ctx.currentTime + 0.04, this.tail) // later than the tail only when the sound came too slowly
     src.buffer = buf; src.connect(this.out ?? ctx.destination); src.start(at)
-    const p: Piece = { at, from: c.x.n, n: x.length, src }
+    const p: Piece = { at, from, n: x.length, src }
     c.pieces.push(p)
-    c.x.push(x)
     this.tail = at + x.length / c.rate
-    this.update(c)
+    if (streamed) this.update(c)
     // ended = the context played it; it is heard a little later, so the clip stays readable until then (retire)
     src.onended = () => { p.over = true; this.retire(c) }
     // a context the browser keeps suspended never ends its pieces: give up on them so the face can rest
@@ -200,13 +240,39 @@ export class SpeechPlayer {
   /** the clip's envelope and vowel for what has arrived: frames far enough from the end are final (the vowel's cue sees
    *  each once, in order), the last few are redone with the next piece */
   private update(c: Clip) {
-    const x = c.x.view(), e = envelope(x, c.rate), n = e.length
+    const x = c.x.view(), { env: e, own } = lipEnvelope(x, c.rate, c.usual), n = e.length
     const done = c.complete ? n : Math.max(c.envDone, n - SETTLE)
     const env = new Float32Array(n), vowel = new Float32Array(n)
-    env.set(c.env.subarray(0, c.envDone)); env.set(e.subarray(c.envDone), c.envDone)
-    vowel.set(c.vowel.subarray(0, c.vowelDone))
+    env.set(c.raw.env.subarray(0, c.envDone)); env.set(e.subarray(c.envDone), c.envDone)
+    vowel.set(c.raw.vowel.subarray(0, c.vowelDone))
     vowelTrack(x, c.rate, env, FPS, LEAD, this.cue, c.vowelDone, done, vowel)
-    c.env = env; c.vowel = vowel; c.envDone = c.vowelDone = done
+    c.raw = { env, vowel }; c.envDone = c.vowelDone = done
+    // a nasal murmur shuts the mouth: decided 150 ms of sound later, so always on frames already final here
+    for (const k of c.murmur.update(x, c.rate, !!c.complete)) { const i = k - LEAD; if (i >= 0 && i < done) c.shut.push(i) }
+    this.show(c)
+    if (c.complete && !c.told && own > 0) { c.told = true; this.levels = [...this.levels, own].slice(-KEEP) }
+  }
+
+  /** what the mouth shows: the text's track once the sentence is whole, if none of it has been heard yet and its
+   *  syllables fit the sound; else the sound's, shut on nasal murmurs */
+  private show(c: Clip) {
+    if (c.complete && c.syl && align) {
+      const ctx = this.ctx, first = c.pieces[0], heard = !!ctx && !!first && this.heardTime(ctx) >= first.at
+      let t: { env: Float32Array; vowel: Float32Array } | null = null
+      try { if (!heard) t = align.trackOf(c.x.view(), c.rate, c.syl, c.raw.env, c.raw.vowel, c.murmur.band) } catch { /* the sound's */ }
+      c.syl = null // tried once
+      if (t) { c.env = t.env; c.vowel = t.vowel; c.text = true; return }
+    }
+    if (c.text) return
+    const env = c.raw.env.slice(), vowel = c.raw.vowel.slice()
+    for (const i of c.shut) env[i] = vowel[i] = 0
+    c.env = env; c.vowel = vowel
+  }
+
+  /** the voice's usual loudness: the median of its last few sentences' (0 before it has said any) */
+  private usual() {
+    const l = [...this.levels].sort((p, q) => p - q)
+    return l[l.length >> 1] ?? 0
   }
 
   /** a clip that is complete and has been played leaves once it has been heard */
@@ -228,6 +294,8 @@ export class SpeechPlayer {
 class Incoming {
   rate = RATE
   failed = false
+  /** its samples come a piece at a time (a WAV stream), not decoded whole */
+  streamed = false
   private got: Float32Array[] = []
   private ended = false
   private wake: (() => void) | null = null
@@ -286,7 +354,7 @@ class Incoming {
       if (fmt) { // whole sample frames out now, a split one waits for its other byte
         if (fmt.rate >= 3000 && fmt.rate <= 384000) this.rate = fmt.rate // the file's own rate, not the voices' 24000
         const step = 2 * fmt.channels, n = Math.floor((b.length - fmt.data) / step)
-        if (n > 0) { this.push(pcm16(b, fmt.data, n, step)); b = b.slice(fmt.data + n * step); fmt.data = 0 }
+        if (n > 0) { this.streamed = true; this.push(pcm16(b, fmt.data, n, step)); b = b.slice(fmt.data + n * step); fmt.data = 0 }
       }
       if (done) break
     }
@@ -349,7 +417,12 @@ class Grow {
 }
 
 /** mouth openness per 1/FPS s for the samples `x` (one clip, or what has arrived of it) */
-export function envelope(x: Float32Array, sr: number): Float32Array {
+export function envelope(x: Float32Array, sr: number): Float32Array { return lipEnvelope(x, sr).env }
+
+/** envelope(), and the clip's own loudness it is measured against (`own`). With `usual` (the voice's usual loudness,
+ *  for a sentence still streaming in) it is measured against the two, the clip's own weighing more the more of it has
+ *  come: USUAL voiced frames' worth of the usual one */
+export function lipEnvelope(x: Float32Array, sr: number, usual = 0): { env: Float32Array; own: number } {
   const hop = Math.max(1, Math.round(sr / FPS)), n = Math.ceil(x.length / hop)
   // speech band: one-pole low-pass at 1500 Hz minus its own low-pass at 150 Hz
   const lp = 1 - Math.exp((-2 * Math.PI * 1500) / sr), hp = 1 - Math.exp((-2 * Math.PI * 150) / sr)
@@ -363,9 +436,10 @@ export function envelope(x: Float32Array, sr: number): Float32Array {
   const e = new Float32Array(n)
   let max = 0
   for (let i = 0; i < n; i++) { e[i] = Math.sqrt((sum[i] + (sum[i + 1] ?? 0)) / (2 * hop)); max = Math.max(max, e[i]) } // 20 ms windows
-  if (!max) return new Float32Array(n)
+  if (!max) return { env: new Float32Array(n), own: 0 }
   const voiced = Array.from(e).filter((v) => v > max * 0.05).sort((p, q) => p - q)
-  const ref = voiced[Math.floor(voiced.length * 0.9)] || max, gate = ref * 0.1
+  const own = voiced[Math.floor(voiced.length * 0.9)] || max
+  const ref = usual > 0 ? (voiced.length * own + USUAL * usual) / (voiced.length + USUAL) : own, gate = ref * 0.1
   const lv = e.map((v) => Math.pow(Math.min(1, Math.max(0, (v - gate) / Math.max(ref - gate, 1e-6))), 0.75))
   // local contrast: level against its own 210 ms average
   const K = 10, out = new Float32Array(n)
@@ -378,5 +452,5 @@ export function envelope(x: Float32Array, sr: number): Float32Array {
     s += (o - s) * (o > s ? 0.6 : 0.45) // opens fast, closes a little slower
     out[i] = s
   }
-  return Float32Array.from({ length: n }, (_, i) => out[i + LEAD] ?? 0)
+  return { env: Float32Array.from({ length: n }, (_, i) => out[i + LEAD] ?? 0), own }
 }

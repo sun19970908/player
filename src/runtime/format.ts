@@ -3,7 +3,9 @@
 // The runtime below never sees a v4 file: what changed in v4 is names, places and what is left out, not how a model
 // is drawn (a v3 model and its v4 export draw the same pixels).
 import { BODY_NEEDS, BODY_POINTS } from './fullbody'
-import type { ChainDef, LayerDef, ModelDef, Tuning } from './puppet'
+import { TUNING_KEYS } from './params'
+import type { ChainDef, KeyformFile, Labels, LayerDef, ModelDef, ModelFiles, ModelMeta, ToggleDef } from './model'
+import type { Tuning } from './params'
 
 /** model.json's `format` and the newest `version` of it this player reads. A v4 file names, in `requires`, the
  *  features a player must have to draw it right (FEATURES: full_body since 4.1, a full-body character); fields it does
@@ -11,24 +13,9 @@ import type { ChainDef, LayerDef, ModelDef, Tuning } from './puppet'
 export const FORMAT = 'livliv-model', FORMAT_VERSION = 4
 /** the format every model built before v4 has, and exports made until then: read as it is, whatever comes later */
 export const LEGACY_FORMAT = 'livemaker-puppet', LEGACY_VERSION = 3
-export const FEATURES: readonly string[] = ['full_body']
+export const FEATURES: readonly string[] = ['full_body', 'toggles']
 
 /** names by language (BCP 47 tag -> text): an expression's, a layer's */
-export type Labels = Record<string, string>
-/** center (kind livliv only): false draws the logo in the corner alone, without the light one over the character (the
- *  featured characters); missing or true, both (the free plan's) */
-export interface Watermark { kind: 'livliv' | 'text' | 'none'; text?: string; center?: boolean }
-/** v4's `meta`: who and what made the package, under what terms, and the mark it asks the player to draw */
-export interface ModelMeta {
-  generator: { name: string; build?: string }
-  created?: string
-  author?: { name: string; url?: string }
-  license?: { id: string; url?: string; text?: string }
-  watermark?: Watermark
-}
-/** v4's `files`: the optional files in the package, by what they are for */
-export interface ModelFiles { keyforms?: string; avatar?: string; cover?: string; preview?: string }
-
 /** limits a package is held to before anything is fetched, and before its images reach the GPU. A
  *  model.json is untrusted input (a package from anyone): these keep a broken or hostile one from hanging the page or
  *  filling its memory. The largest models LivLiv has built use a tenth of them or less (53 layers, 73 images, 8.5 M
@@ -163,7 +150,16 @@ function check(m: ModelDef) {
     nums(line.x, n, n, 'a brow line'); nums(line.bottom ?? [], n, n, 'a brow line'); nums(line.lid ?? [], n, n, 'a brow line')
     if (line.cap != null) nums(line.cap, n, n, 'a brow line')
   }
-  fields(m.tuning, 'turn nod hair blink expr mouth breath hairFront hairBack hairSway hairRest fringe', 'tuning')
+  fields(m.tuning, TUNING_KEYS.join(' '), 'tuning')
+  if (m.brow_style != null) {
+    if (typeof m.brow_style !== 'object' || Array.isArray(m.brow_style)) bad('brow_style is not an object')
+    const bs = m.brow_style as Record<string, unknown>
+    if (bs.over_bangs_alpha != null && (!num(bs.over_bangs_alpha) || bs.over_bangs_alpha < 0 || bs.over_bangs_alpha > 1)) bad('brow_style.over_bangs_alpha is not a number in 0..1')
+    if (bs.curve != null) {
+      nums(bs.curve, 3, 3, 'brow_style.curve')
+      if ((bs.curve as number[]).some((v) => v < -1 || v > 1)) bad('brow_style.curve values must be in -1..1')
+    }
+  }
   const R = m.rig
   fields(R, 'yaw pitch roll bulge bulge_shape hair_limit wind breath sway brow pitch_ease jaw', 'rig')
   nums(R?.bulge_extent, 3, 5, 'rig.bulge_extent'); nums(R?.drift, 2, 2, 'rig.drift'); nums(R?.hair_drive, 3, 3, 'rig.hair_drive')
@@ -199,11 +195,15 @@ function check(m: ModelDef) {
     }
     const what = `layer ${L.id.slice(0, 60)}`
     if (!GROUPS.includes(L.group)) bad(`${what}'s group is not one a player knows`)
-    for (const n of ['role', 'clip', 'param'] as const) if (L[n] != null && typeof L[n] !== 'string') bad(`${what}'s ${n} is not text`)
+    for (const n of ['role', 'clip', 'param', 'toggle'] as const) if (L[n] != null && typeof L[n] !== 'string') bad(`${what}'s ${n} is not text`)
+    if (L.toggle != null) {
+      const tid = L.toggle.startsWith('!') ? L.toggle.slice(1) : L.toggle
+      if (!tid.length || tid.length > 64) bad(`${what}'s toggle is not a valid id`)
+    }
     if (L.visemes != null && !(Array.isArray(L.visemes) && L.visemes.every((v) => typeof v === 'string'))) bad(`${what}'s visemes are not text`)
     sane(L.depth, `${what}'s depth`); sane(L.fall, `${what}'s fall`); sane(L.fall_end, `${what}'s fall_end`)
     nums(L.pivot, 2, 2, `${what}'s pivot`); nums(L.range, 2, 2, `${what}'s range`); nums(L.rigid, 2, 2, `${what}'s rigid`)
-    weights(L.blush, `${what}'s blush`); weights(L.show, `${what}'s show`); weights(L.hide, `${what}'s hide`)
+    weights(L.blush, `${what}'s blush`); weights(L.show, `${what}'s show`); weights(L.hide, `${what}'s hide`); weights(L.toggle_show, `${what}'s toggle_show`)
     // what its mesh will cost, by its box alone: a 1 x 1 picture stretched over a big box was a 150 000 vertex layer
     const bones = list(L.bones, LIMITS.chains, `${what}'s bones`)
     if (new Set(bones).size !== bones.length) bad(`${what} names a chain twice`)
@@ -218,6 +218,11 @@ function check(m: ModelDef) {
   if (skinned > LIMITS.skinned) bad(`its chains would bend ${skinned} vertices, more than ${LIMITS.skinned}`, 'too-large')
   if (read > LIMITS.texels) bad(`its brows layers cover ${read} pixels, more than ${LIMITS.texels}`, 'too-large')
   for (const e of list(m.expressions, LIMITS.expressions, 'expressions') as ({ id?: unknown } | null)[]) if (!e || typeof e.id !== 'string') bad('an expression has no id')
+  for (const tg of list(m.toggles, LIMITS.expressions, 'toggles') as (ToggleDef | null)[]) {
+    if (!tg || typeof tg !== 'object' || typeof tg.id !== 'string' || !tg.id.length || tg.id.length > 64) { bad('a toggle has no valid id'); continue }
+    if (tg.group != null && (typeof tg.group !== 'string' || !tg.group.length || tg.group.length > 64)) bad(`toggle ${tg.id.slice(0, 60)}'s group is not valid`)
+    if (tg.default != null && typeof tg.default !== 'boolean') bad(`toggle ${tg.id.slice(0, 60)}'s default is not a boolean`)
+  }
   if (m.keyforms !== undefined && (typeof m.keyforms !== 'string' || !FILE.test(m.keyforms))) bad('keyforms is not a path inside the package')
   if (m.watermark != null && typeof m.watermark !== 'string') bad('its watermark is not text')
 }
@@ -226,8 +231,9 @@ interface V4Layer extends Omit<LayerDef, 'name' | 'depth'> { depth?: number; lab
 interface V4 {
   format: string; version: number; name: string; meta: ModelMeta; requires?: string[]; files?: ModelFiles
   canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
-  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number }
-  anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; layers: V4Layer[]
+  rig?: ModelDef['rig']; tuning?: Record<string, number>
+  brow_style?: ModelDef['brow_style']
+  anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; toggles?: ToggleDef[]; layers: V4Layer[]
 }
 
 function lower(m: V4, lang: string): ModelDef {
@@ -245,18 +251,22 @@ function lower(m: V4, lang: string): ModelDef {
   }
   const layers = m.layers.map(({ label, expression, ...L }) =>
     ({ ...L, depth: L.depth ?? 0, name: label ? pickLabel(label, 'en', L.id) : L.id, ...(expression ? { param: expression } : {}) }) as LayerDef)
+  // format 4 names the feel settings in snake_case (hair_front), the runtime in camelCase (hairFront)
   let tuning: Partial<Tuning> | undefined
   if (m.tuning) {
-    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, ...t } = m.tuning
-    tuning = { ...t, ...(hair_front !== undefined ? { hairFront: hair_front } : {}), ...(hair_back !== undefined ? { hairBack: hair_back } : {}),
-      ...(hair_sway !== undefined ? { hairSway: hair_sway } : {}), ...(hair_rest !== undefined ? { hairRest: hair_rest } : {}),
-      ...(parts_ear !== undefined ? { partsEar: parts_ear } : {}), ...(parts_cheek !== undefined ? { partsCheek: parts_cheek } : {}),
-      ...(parts_mass !== undefined ? { partsMass: parts_mass } : {}) }
+    const t: Record<string, number> = {}
+    for (const k of TUNING_KEYS) {
+      const v = m.tuning[k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())]
+      if (v !== undefined) t[k] = v
+    }
+    tuning = t
   }
   const p = m.profile
   const mark = m.meta?.watermark
   return {
     format: m.format, version: m.version, name: m.name, canvas: m.canvas, anchors: m.anchors, layers, rig: m.rig, tuning,
+    ...(m.brow_style !== undefined ? { brow_style: m.brow_style } : {}),
+    ...(m.toggles?.length ? { toggles: m.toggles } : {}),
     // lidCurveFits reads the two things v4 keeps of the classifier's view where v3 kept all of it
     profile: p && { id: p.id, label: '', class: { input: { facing: p.facing, glasses: p.glasses } } },
     expressions: (m.expressions || []).map((e) => ({ id: e.id, label: pickLabel(e.label, lang, e.id), labels: e.label,
@@ -292,4 +302,37 @@ export function langOf(text: string): string {
   if (/[가-힯]/.test(text)) return 'ko'
   if (/[一-鿿]/.test(text)) return 'zh'
   return 'en'
+}
+
+/** a keyforms.json the runtime can read safely (an untrusted file: a field of the wrong size would be read past its
+ *  end): version 1, its grid in range, at most 32 keys, every field and mask exactly the grid's size in base64 */
+export function keyformsFit(K: KeyformFile): boolean {
+  const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi
+  const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0
+  if (K?.version !== 1 || !int(K.cols, 2, 4096) || !int(K.rows, 2, 4096) || K.cols * K.rows > 2 ** 22) return false
+  if (![K.cell, K.units, K.turn, K.nod].every(pos) || !Array.isArray(K.keys) || K.keys.length > 32) return false
+  const b64 = (bytes: number) => Math.ceil(bytes / 3) * 4, field = b64(K.cols * K.rows * 4), mask = b64(K.cols * K.rows)
+  for (const k of K.keys) {
+    if (!k || !['angleX', 'angleY', 'diag'].includes(k.param) || !Number.isFinite(k.value) || (k.param !== 'diag' && !k.value)) return false
+    if (!k.fields || typeof k.fields !== 'object' || Object.values(k.fields).some((v) => typeof v !== 'string' || v.length !== field)) return false
+    if (k.same !== undefined && !(Array.isArray(k.same) && k.same.every((g) => typeof g === 'string'))) return false
+  }
+  return Object.values(K.mask || {}).every((v) => typeof v === 'string' && v.length === mask)
+}
+
+/** a keyform field at (x, y), model px: bilinear between the grid points */
+export function sampleField(f: Int16Array, K: KeyformFile, x: number, y: number): [number, number] {
+  const gx = Math.min(K.cols - 1.001, Math.max(0, x / K.cell)), gy = Math.min(K.rows - 1.001, Math.max(0, y / K.cell))
+  const c = Math.floor(gx), r = Math.floor(gy), tx = gx - c, ty = gy - r
+  const at = (cc: number, rr: number, k: number) => f[2 * (rr * K.cols + cc) + k]
+  const v = (k: number) => (at(c, r, k) * (1 - tx) + at(c + 1, r, k) * tx) * (1 - ty) + (at(c, r + 1, k) * (1 - tx) + at(c + 1, r + 1, k) * tx) * ty
+  return [v(0) * K.units, v(1) * K.units]
+}
+
+/** a keyform mask (0-1) at (x, y), model px: bilinear between the grid points */
+export function sampleMask(m: Uint8Array, K: KeyformFile, x: number, y: number): number {
+  const gx = Math.min(K.cols - 1.001, Math.max(0, x / K.cell)), gy = Math.min(K.rows - 1.001, Math.max(0, y / K.cell))
+  const c = Math.floor(gx), r = Math.floor(gy), tx = gx - c, ty = gy - r
+  const at = (cc: number, rr: number) => m[rr * K.cols + cc]
+  return ((at(c, r) * (1 - tx) + at(c + 1, r) * tx) * (1 - ty) + (at(c, r + 1) * (1 - tx) + at(c + 1, r + 1) * tx) * ty) / 255
 }

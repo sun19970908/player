@@ -3,7 +3,8 @@
 // at any frame rate from any phase shows the eyes shut at least once. (What is drawn needs a GPU: not checked here.)
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
-import { BLINK_HOLD, IdleDriver, blinkOpen, blinkOver, defaultParams, eyeFade, smooth } from '../src/runtime/puppet'
+import { IdleDriver } from '../src/runtime/idle'
+import { BLINK_HOLD, blinkOpen, blinkOver, defaultParams, eyeFade, smooth } from '../src/runtime/params'
 import { LivelyIdle } from '../src/runtime/idle'
 
 /** the blink curve before the hand-over, as both idle motions wrote it */

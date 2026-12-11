@@ -2,7 +2,7 @@
 // changes to the tracking feel (smoothing, calibration, a lost face) can be measured without anyone in front of a
 // camera. FaceTracker.trace picks one: 'synth', 'synth-narrow', 'rec' (TraceRecorder.save() downloads it) or the
 // URL of a recording. During a synthetic run, window.__trackStats holds the numbers of the last full loop.
-import type { Params } from './puppet'
+import type { Params } from './params'
 
 /** the blendshapes the tracker reads, in the order a Frame stores them */
 export const BS = [

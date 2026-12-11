@@ -15,7 +15,7 @@
     "requires": {
       "type": "array", "uniqueItems": true, "default": [],
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
-      "description": "Features a reader must have to draw this model right. A reader lacking one refuses the model and names it, rather than drawing it wrong. Defined: full_body (4.1: anchors.body, FORMAT.md §5)."
+      "description": "Features a reader must have to draw this model right. A reader lacking one refuses the model and names it, rather than drawing it wrong. Defined: full_body (4.1: anchors.body, FORMAT.md §5), toggles (4.3: a model that must not be drawn by a reader without toggle slots)."
     },
     "files": { "$ref": "#/$defs/files" },
     "canvas": {
@@ -25,11 +25,17 @@
     "profile": { "$ref": "#/$defs/profile" },
     "rig": { "$ref": "#/$defs/rig" },
     "tuning": { "$ref": "#/$defs/tuning" },
+    "brow_style": { "$ref": "#/$defs/browStyle" },
     "anchors": { "$ref": "#/$defs/anchors" },
     "expressions": {
       "type": "array", "maxItems": 64, "default": [],
       "items": { "$ref": "#/$defs/expression" },
       "description": "The expressions, in the order a UI lists them."
+    },
+    "toggles": {
+      "type": "array", "maxItems": 64, "default": [],
+      "items": { "$ref": "#/$defs/toggle" },
+      "description": "4.3: parts the viewer switches on and off (a hat, glasses, another eye highlight), apart from the expressions: each a slot its layers name in layer.toggle."
     },
     "layers": {
       "type": "array", "minItems": 1, "maxItems": 512,
@@ -178,7 +184,36 @@
         "parts": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the soft parts' motion (rig.parts), a factor; more than 2 counts as 2; 0 off, the picture as without them." },
         "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
         "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
-        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." }
+        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." },
+        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the eyelashes' small bounce at the end of a blink, on a model with lid curves. Missing or 0 off; 1 the designed strength, at most 1.5 (more counts as 1.5)." },
+        "shading": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: light and shade as the head and body turn: a gloss gliding over the bangs, shade on the far cheek and the far side of the body, a little depth in the eye sockets. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "bangs_shadow": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the bangs' soft shadow on the forehead. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "relief": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: depth as the head turns: the face's (nose, cheeks, eye sockets; glasses stand off it; none on a model with keyforms, which draw the turn themselves) and the shoulders' twist. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "full_body_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: a full-body model's hem waves and flares (a skirt layer of its own drapes) and its waist leans into a turn. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "hair_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the hair's left and right sides move on their own, with a wave along the strands. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "talk_coupling": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: eyes, brows and cheeks move a little with the mouth while talking and smiling. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "eye_jelly": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the eyes' give when the head moves fast. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "eye_shine": { "enum": [0, 1], "description": "4.3: a switch, 1 on: the eye highlights (shine_* layers) follow the gaze, twinkle and stay on the iris through a half-blink, on a model without hair chains too. Missing or 0 off." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "browStyle": {
+      "type": "object",
+      "description": "4.3: how the neutral brows are drawn: their opacity where they cross the bangs, and a bend at their inner end, middle and outer end (-1 to 1 each).",
+      "properties": {
+        "over_bangs_alpha": { "type": "number", "minimum": 0, "maximum": 1 },
+        "curve": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 3
+        }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false
@@ -472,6 +507,19 @@
       "additionalProperties": false
     },
 
+    "toggle": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "group": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "At most one slot of a group is on: switching one on switches the others off." },
+        "default": { "type": "boolean", "default": true, "description": "On when the model loads (the first of a group that says so)." },
+        "label": { "$ref": "#/$defs/label" },
+        "hotkey": { "type": "string", "pattern": "^[1-9]$", "description": "Suggested hotkey; apps may assign their own." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
     "layer": {
       "type": "object", "required": ["id", "texture", "x", "y", "w", "h", "group"],
       "properties": {
@@ -489,7 +537,7 @@
         "depth": { "type": "number", "default": 0, "description": "Parallax on a head turn: front hair positive, back hair negative." },
         "role": {
           "type": "string", "pattern": "^[a-z][A-Za-z0-9_]{0,31}$",
-          "description": "What the player does with the layer (FORMAT.md Appendix B): expr expr_brows lid_L lid_R eye_L eye_R iris_L iris_R shine_L shine_R mouth neck_shadow blush hole edge edge_wide; L and R are the image's left and right. An unknown role is drawn as a plain layer."
+          "description": "What the player does with the layer (FORMAT.md Appendix B): expr expr_brows lid_L lid_R eye_L eye_R iris_L iris_R shine_L shine_R mouth neck_shadow blush glasses skirt hole edge edge_wide; L and R are the image's left and right. An unknown role is drawn as a plain layer."
         },
         "expression": { "$ref": "#/$defs/expressionId", "description": "For roles expr and expr_brows: the expression the layer belongs to." },
         "pivot": { "$ref": "#/$defs/point" },
@@ -499,8 +547,10 @@
         "bones": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "The rig.chains that bend this layer." },
         "rigid": { "$ref": "#/$defs/point", "description": "The point the whole layer hangs from, moving as the head does there." },
         "blush": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "A blush layer's opacity, weighted by expressions." },
-        "show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Shown only with these expressions (weights)." },
+        "show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Shown only with these expressions (weights). A toggle layer carries { \"x_toggle\": 1 } here: a reader before 4.3 then never draws it (no expression has that id), where it would draw every variant at once; a 4.3 reader leaves it out." },
         "hide": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Faded out by these expressions (weights)." },
+        "toggle": { "type": "string", "pattern": "^!?[A-Za-z0-9_-]{1,64}$", "description": "4.3: the slot of toggles it belongs to: shown while it is on, or with a leading ! while it is off. A slot toggles does not declare is off." },
+        "toggle_show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "4.3: a toggle layer's expressions (weights), as show: kept out of show, where a reader before 4.3 would draw the layer with them." },
         "fall": { "type": "number" },
         "fall_end": { "type": "number" }
       },

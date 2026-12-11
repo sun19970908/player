@@ -17,7 +17,7 @@ npm run check && npm test && npm run build && npm run test:browser
 
 ## What we can't take
 
-- Changes to the featured characters in `characters/`, or new ones. See their [licence](characters/LICENSE.md) and [credits](characters/CREDITS.md).
+- Changes to the featured characters in `characters/`, or new ones. See their [licence](../characters/LICENSE.md) and [credits](../characters/CREDITS.md).
 - Code or assets that can't be released under the Apache License 2.0, including anything that needs a vendor's licence.
 
 ## How it is merged

@@ -3,14 +3,51 @@
 // while they talk. Two ways in:
 //  - startLipSync: live audio (the microphone, a call's MediaStream, or an <audio> / <video> element the page plays)
 //  - createSpeech: speech clips (TTS) the player plays itself, back to back; the mouth follows each one exactly, from
-//    its loudness worked out when it is decoded and read at the moment the sound leaves the speakers
+//    its loudness worked out when it is decoded and read at the moment the sound leaves the speakers, and from its text
+//    when it comes with one (Chinese for now)
+// and mouthTrack: the mouth a clip with its text gets from say(), worked out ahead of time (a video made frame by frame)
 import { VoiceMeter } from './runtime/voice'
-import { SpeechPlayer, type ClipHooks } from './runtime/speech'
+import { SpeechPlayer, envelope, type ClipHooks } from './runtime/speech'
+import { VowelCue, vowelTrack } from './runtime/vowel'
+import type { Syllable, Vowel } from './runtime/syllables'
+import { syllablesOf } from './runtime/read'
 import { TalkMotion } from './runtime/talk'
 import type { Driver, Host } from './base'
 import { factor } from './feel'
 
-export type { ClipHooks }
+export type { ClipHooks, Syllable, Vowel }
+export { syllablesOf }
+
+/** say()'s options: the hooks, and the clip's text */
+export interface SayOptions extends ClipHooks {
+  /** what the clip says. Chinese for now: the mouth makes each syllable's vowel and shuts before b, p, m, f, where the
+   *  text fits the sound (a clip decoded whole, not one that streams in); otherwise, and for other languages, the mouth
+   *  follows the sound alone, as without it */
+  text?: string
+  /** the text's language (BCP 47, like 'zh-CN'). Without it, text with Chinese characters and no kana counts as Chinese */
+  lang?: string
+  /** the clip's syllables, instead of text: for a language the player does not read yet, or a reading of your own */
+  syllables?: Syllable[]
+}
+
+/** mouthTrack()'s options: the clip's text, as for say(), and the voice's balance so far */
+export interface MouthTrackOptions extends Pick<SayOptions, 'text' | 'lang' | 'syllables'> {
+  /** the voice's balance so far, for the clips of one voice in order, as say() carries it from one clip to the next: a
+   *  `VowelCue` (from `@livliv-dev/player/runtime`) as it stands before this clip. Read, not changed. Without it, the
+   *  clip is the voice's first */
+  cue?: VowelCue
+}
+
+/** the mouth for a clip, frame by frame from its first sample */
+export interface MouthTrack {
+  /** frames per second: 100 */
+  fps: number
+  /** how open the mouth is, 0..1, per frame: frame i is shown at i / fps seconds into the clip (it leads the sound by
+   *  30 ms, as say()'s does). Between two frames, say() eases linearly */
+  open: Float32Array
+  /** the vowel's shape per frame: -1 round (o, u) .. 1 wide (i, e), 0 neither */
+  vowel: Float32Array
+}
 
 export interface LipSyncOptions {
   /** how much the voice also moves the head, brows and eyes: 0 (off) .. 2, default 1. Not while a face is tracked */
@@ -30,8 +67,9 @@ export interface LipSync {
 
 export interface Speech {
   /** queues a clip (a URL, audio bytes, or a fetch Response, which starts playing before it has all come); it plays
-   *  right after the ones before it. hooks: told when it starts being heard, then once when it ends or fails */
-  say(clip: string | Blob | ArrayBuffer | Response, hooks?: ClipHooks): void
+   *  right after the ones before it. options: its text (see SayOptions), and hooks told when it starts being heard, then
+   *  once when it ends or fails */
+  say(clip: string | Blob | ArrayBuffer | Response, options?: SayOptions): void
   /** playback volume, 0..1 (default 1); 0 still plays on time, so lip sync and hooks go on */
   volume: number
   /** the mouth openness the voice gives now, 0..1 (a level meter) */
@@ -96,12 +134,14 @@ export function createSpeech(player: Host, options: LipSyncOptions = {}): Speech
   let volume = 1
   const remove = player.use({ ...mouth(() => s.read(), () => s.vowel(), options), dispose: () => s.dispose() })
   const speech: Speech = {
-    say(clip, hooks) {
-      if (clip instanceof Response) { s.enqueue(clip, hooks); return }
-      if (typeof clip === 'string') { s.enqueue(new URL(clip, document.baseURI).href, hooks); return }
+    say(clip, options) {
+      const { onStart, onEnd, onFail } = options ?? {}, hooks = onStart || onEnd || onFail ? { onStart, onEnd, onFail } : undefined
+      const text = options?.syllables ?? (options?.text ? syllablesOf(options.text, options.lang) : undefined)
+      if (clip instanceof Response) { s.enqueue(clip, hooks, text); return }
+      if (typeof clip === 'string') { s.enqueue(new URL(clip, document.baseURI).href, hooks, text); return }
       const u = URL.createObjectURL(clip instanceof Blob ? clip : new Blob([clip]))
       const revoke = () => URL.revokeObjectURL(u)
-      s.enqueue(u, { onStart: hooks?.onStart, onEnd: () => { revoke(); hooks?.onEnd?.() }, onFail: () => { revoke(); hooks?.onFail?.() } })
+      s.enqueue(u, { onStart, onEnd: () => { revoke(); onEnd?.() }, onFail: () => { revoke(); onFail?.() } }, text)
     },
     get volume() { return volume },
     set volume(v: number) { if (Number.isFinite(v)) { volume = Math.max(0, Math.min(1, v)); s.setVolume(volume) } },
@@ -116,3 +156,24 @@ export function createSpeech(player: Host, options: LipSyncOptions = {}): Speech
   s.onIdle = () => speech.onIdle?.()
   return speech
 }
+
+/** The mouth that say() gives a clip with its text (see SayOptions), worked out ahead of time: for a video made frame by
+ *  frame from a voice the page has as samples (one channel at `sampleRate`, as decoded). null where say() would follow
+ *  the sound alone: the text is not one it reads, its syllables do not fit the sound, or the clip is silent or longer
+ *  than 20 s. From the sound alone the runtime's `envelope` and `vowelTrack` make it (say() also shuts the mouth on the
+ *  hum of m, n and ng) */
+export async function mouthTrack(samples: Float32Array, sampleRate: number, options: MouthTrackOptions): Promise<MouthTrack | null> {
+  try {
+    const syl = options.syllables ?? (options.text ? await syllablesOf(options.text, options.lang) : null)
+    if (!Array.isArray(syl) || !syl.length || !(samples.length > 0) || !(sampleRate > 0)) return null
+    const { textTrack } = await import('./runtime/align')
+    // the sound's track as say() makes it for a clip decoded whole (speech.ts), then the text's over it
+    const open = envelope(samples, sampleRate), cue = Object.assign(new VowelCue(), options.cue)
+    const t = textTrack(samples, sampleRate, syl, open, vowelTrack(samples, sampleRate, open, FPS, LEAD, cue))
+    return t && { fps: FPS, open: t.env, vowel: t.vowel }
+  } catch {
+    return null // say() follows the sound
+  }
+}
+
+const FPS = 100, LEAD = 3 // the mouth track's frames per second, and the frames it leads the sound by (speech.ts)

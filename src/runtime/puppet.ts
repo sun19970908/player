@@ -17,217 +17,43 @@
 //    the bangs where it lies over them
 //  - body: lags the head turn / tilt, breathes (shoulders + chest), optional chest spring
 import { projectedAnchor, type AnchorName, type AttachmentAnchor } from '../anchors'
-import { LIMITS, coded, latticeOf, readModel, type Labels, type ModelFiles, type ModelMeta } from './format'
+import { LIMITS, coded, keyformsFit, latticeOf, readModel, sampleField, sampleMask } from './format'
 import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
   FB_HIP_BACK, FB_HIP_C, FB_HIP_IDLE, FB_HIP_K, FB_HIP_REACH, FB_HIP_SLIDE, FB_HIP_TILT, FB_SHOULDER_ANSWER, FB_WAIST,
-  fitBox, fullBody, type BodyAnchors, type Fit, type FullBody } from './fullbody'
-import { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, ownTuning, smooth, type Params, type Tuning } from './params'
-import { DENT_R, REACT_GAP, REACT_POOL_MAX, REACT_SEED, SoftRig, TAKE, dentNorm, fieldOf, foldCap, latticeBox, meshSlope, pullSlopes, moveVertices, partsGains, partsOn, reactionDraw, reactionGoesOn, reactionIds, reactionOn, reactionPick, reactionRun, readParts, seeded, softRandom, stepReactions, vertexData, withinBudget, type PartDef, type PartsGains, type ReactFace, type ReactionIds, type TouchReaction } from './parts'
+  fitBox, fullBody, type Fit, type FullBody } from './fullbody'
+import { PARAM_RANGES, defaultParams, defaultTuning, eyeFade, ownTuning, smooth, type Params, type Tuning } from './params'
+import { CHAIN_THROW, NO_EFFECTS, cloneHairField, computeTalkCoupling, createEyeJelly, createHairField, effectsOf, facialReliefZ, fullBodyHemWave, fullBodyTorsoTwist, glassesReliefZ, sampleHairLR, shoulderTwistDy, stepEyeJellyPair, stepHairField, stepSpring2, makeSpring2, type Effects, type EyeJelly, type HairFieldState, type Spring2 } from './dynamics'
+import type { ReactFace, ReactionIds, SoftRig, TouchReaction } from './parts'
+import { partsGains, partsOn, type PartsGains } from './parts-gain'
+import { LashSpring, browCurveDelta, sanitizeBrowStyle, type BrowStyle } from './facial'
+import { ToggleStore, type ToggleInfo } from './toggles'
+import { closedLashLine, lidCurveFits, nasalRoom, type Nasal } from './eyes'
+import { fetchImage, loadBlob, loadImage, loadPack, locate, packUrl, type LayerImages } from './load'
+import { defaultRig, fringeScale, hairRestOf, type BrowLine, type ChainDef, type KeyformFile, type LayerDef, type ModelDef, type Rig } from './model'
+import { SWAY, alphaGrid, bodyCoverOf, coverAt, fieldAt, hairHangOf, hangsAt, stepSway, swayState, swayWeight, type Field, type Hang, type SwayState } from './sway'
 
-export { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, smooth, type Params, type Tuning }
-
-export interface LayerDef {
-  id: string; name: string; texture: string
-  frames?: string[]; mask?: string
-  /** the mouth's frames by name: closed, half, open (and round, wide in newer builds); older builds have no list */
-  visemes?: string[]
-  /** an expression patch as drawn while the character talks: without its own mouth; older builds have none */
-  talk?: string
-  x: number; y: number; w: number; h: number
-  group: 'head' | 'body' | 'hair_back' | 'hair_side' | 'hair_front' | 'hair_inner'
-  depth: number; role?: string; pivot?: [number, number]
-  clip?: string; range?: [number, number]; param?: string
-  /** an expression patch that changed the brows ("redrawn"): the neutral `brows` layer fades out under it, and the
-   *  layer of role `expr_brows` with the same param (that expression's brow zone) fades in over the bangs */
-  brows?: string
-  /** the brows that expression drew, matted, drawn above the bangs after the brows layers while it shows:
-   *  where a frown or raised brows moved them, outside the `expr_brows` zone, the patch under the bangs showed them in
-   *  pieces between the strands */
-  brow_tex?: string
-  /** a .webp copy exists next to each of this layer's PNGs (much smaller) */
-  webp?: boolean
-  /** chains (rig.chains ids) that bend this layer: each vertex takes them by its distance to their lines (a strand,
-   *  a twin tail, a cord). Its hair springs are off: the chains replace them */
-  bones?: string[]
-  /** the whole layer hangs from this point and moves as the head does there (turned with its roll), instead of
-   *  following the head's surface vertex by vertex: a twin tail tied at its ribbon, a lock hanging from behind the jaw */
-  rigid?: [number, number]
-  /** role blush: its opacity by expression (smile, or an expression layer's param), summed */
-  blush?: Record<string, number>
-  /** shown only with these expressions (opacity: weight x the expression, summed, at most 1) / faded out by them: a
-   *  drooping ahoge drawn for sad in place of the upright one */
-  show?: Record<string, number>; hide?: Record<string, number>
-  /** front hair: how far out from the head's centre (share of the head ellipse) its depth stays whole before fading to
-   *  none at the outline; 0.55 when missing. Deep bangs need it smaller, or their side edge slides over the hair behind */
-  fall?: number
-  /** a hair layer: where (share of the head ellipse) its depth has faded to none (1 when missing: the head's outline).
-   *  Past 1 the hair round the head turns with it, not only the hair over it; side / back hair use
-   *  `fall` for where the fade starts too (0.7 when missing) */
-  fall_end?: number
+/** parts.ts, the soft parts (rig.parts: reading them, their motion, the touch reaction), is a chunk of its own. The load
+ *  of a model that has any fetches it before the model goes in (loadModel), so every frame of such a model has it; a page
+ *  whose models have none never downloads it. partsCode: the code once it has come. What of it runs below runs only on
+ *  a model with soft parts (this.soft) */
+type PartsCode = typeof import('./parts')
+let partsCode: PartsCode | null = null
+let partsComing: Promise<PartsCode> | null = null
+/** whether a model asks for soft parts: rig.parts there and not an empty list (one that is no list is read too, to be
+ *  said so) */
+function asksParts(model: ModelDef): boolean {
+  const p: unknown = model.rig?.parts
+  return p != null && !(Array.isArray(p) && !p.length)
 }
-type Box = [number, number, number, number]
-/** model.json's `format` and the newest `version` this runtime reads (format.ts). The models livliv.ai
- *  builds are v3 (`livemaker-puppet`), an export v4: both arrive here as
- *  ModelDef, the v3 shape */
-export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, readModel } from './format'
-/** a model as the runtime draws it: model.json v3 as it is, or v4 lowered to it (format.ts readModel) */
-export interface ModelDef {
-  format: string; version: number; name: string; canvas: [number, number]
-  anchors: {
-    head: { cx: number; cy: number; rx: number; ry: number }
-    face: Box; neck_y: number; top_y: number; bottom_y: number
-    /** full-body models: the body's points and ground line. With it the upper body turns about the hips, the
-     *  figure sways from the ankles with the feet on the ground, the hips and a hem follow (fullbody.ts) */
-    body?: BodyAnchors
-    /** full-body models: the head-chest window the camera fits by default (Puppet.fit), as a half-body picture fills
-     *  its canvas */
-    frame?: Box
-    /** full-body models: the lowest hair pixel, where long hair swings with its full weight */
-    hair_bottom_y?: number
-    /** the top of the choker or collar (drawn views of a multi-view character) */
-    collar_y?: number
-    hair_root_y: number; eyes?: Box[]
-    /** per eye; null: no brow found (under the bangs, or not told from the hair). Only builds with brow_lines move them */
-    brows?: (Box | null)[]; brow_lines?: (BrowLine | null)[]
-    jaw?: { top: number; chin: number; half: number; open: number; round?: number; wide?: number }
-    chest?: { cx: number; cy: number; rx: number; ry: number }
-  }
-  layers: LayerDef[]
-  tuning?: Partial<Tuning>
-  /** labels: every language's name (v4), label the one picked for this page */
-  expressions?: { id: string; label: string; labels?: Labels; key?: string }[]
-  /** class.input: what the build saw in the picture, read by lidCurveFits */
-  profile?: { id: string; label: string; class?: { input?: { facing?: string; glasses?: boolean } } }
-  rig?: Partial<Rig>
-  /** the version of the layer images, added by the server: a hash of their names and bytes */
-  tex?: string
-  /** head-turn keyforms measured from a generated video: a file next to model.json. Optional, an
-   *  older player ignores it */
-  keyforms?: string
-  /** the corner mark an exported package carries: "LivLiv" on the free plan, the owner's own text,
-   *  or null. The SDK draws it; livliv.ai draws its own over the live window. A v4 package's is meta.watermark */
-  watermark?: string | null
-  /** v4 only: the package's meta (author, license, generator, the mark it asks for) and its optional files */
-  meta?: ModelMeta
-  files?: ModelFiles
+/** the soft parts' code, fetched once, from beside this module wherever it is served. One that does not come rejects with
+ *  an error coded 'unreachable', and the next load asks again
+ *  @internal */
+export function loadParts(): Promise<PartsCode> {
+  return partsComing ??= import('./parts').then((m) => (partsCode = m), (e: unknown) => {
+    partsComing = null
+    throw coded('unreachable', `could not load the player's code for soft parts (${e instanceof Error ? e.message : String(e)})`)
+  })
 }
-/** keyforms.json: for each key pose (angleX or angleY at `value`, at the model's turn / nod tuning of the time) one
- *  displacement field per layer group on a `cell` px grid, int16 dx, dy in `units` px, rows x cols, base64: "head" for
- *  every head layer, "hair" for every hair layer (one field, like the hair weights: no seam between two hair layers can
- *  open), or a layer's own id */
-export interface KeyformFile {
-  version: number; cell: number; cols: number; rows: number; units: number; turn: number; nod: number
-  /** param 'diag': a key only a caller weights (keyWeights), not an angle (the multi-view player's corners) */
-  keys: { param: 'angleX' | 'angleY' | 'diag'; value: number; fields: Record<string, string>
-    /** groups whose field is the head's, stored once (a field written three times tripled the file) */
-    same?: string[] }[]
-  /** per group, on the same grid (uint8, 255 = all of it, base64): how much of the measured pose a vertex takes, the
-   *  rest staying as the rig puts it ("face only": the features move as measured, the face's outline as the rig) */
-  mask?: Record<string, string>
-  /** 'hermite': each angle's two keys (-v, +v) blend so the motion's speed is the same on both sides of 0: linearly, a turn whose left and right keys differ changed speed as it crossed the front. Missing: linear */
-  interp?: 'hermite'
-}
-/** per-category rig recipe written by the pipeline */
-export type Rig = {
-  yaw: number; pitch: number; roll: number; bulge: number
-  /** spring chains [k1, c1, gain, k2, c2]: the bangs', long hair's, and (optional) the side hair's: hair beside
-   *  the face at head height takes it instead of the bangs' by how far out it lies (SIDE_AT); without it, the bangs' */
-  hair: { front: number[]; back: number[]; side?: number[] }; hair_limit: number
-  /** how much each chain [front, back, side] is thrown by the head's own acceleration: the face's centre on the
-   *  head is the pivot, so a turn or nod leaves the hair behind and lets it swing back when the head stops, as a Cubism
-   *  pendulum does. Missing: the chains only take the hair root's speed (gain) and the wind */
-  hair_drive?: number[]
-  wind: number; breath: number; sway: number; brow: number
-  /** torso: share of the head turn / tilt it follows, breathing amount, chest spring (0 = none) */
-  body: { yaw: number; roll: number; breath: number; bust: number }
-  /** pieces that swing on their own (hand-rigged builds); optional */
-  chains?: ChainDef[]
-  /** how much a nod eases off toward the ends of its range (0.25 when missing); 0 keeps it linear, which a player
-   *  blending puppets of several drawn views needs (they meet half way only if each moves in proportion) */
-  pitch_ease?: number
-  /** the bulge's profile, 1 - r^(2 * bulge_shape) (1 when missing: a paraboloid). Above 1 the middle of the face is
-   *  flatter and the cheeks steeper: the eyes keep their width on a turn while the face's sides foreshorten (per character) */
-  bulge_shape?: number
-  /** how far the whole head drifts toward a turn / a nod, in head radii at a full one ([0.12, 0.08] when missing) */
-  drift?: [number, number]
-  /** the bulge's reach, in head radii sideways, up and down ([1, 1, 1] when missing: the skull ellipse). Past 1 the
-   *  hair round the skull (crown, temples, ears, a hat) lies on the same rounded volume and turns with the face, and the
-   *  face keeps its shape on a turn: the foreshortening is spread over the whole head instead of piling up at the face's
-   *  edge (the rig template). A 4th value is the reach sideways low on the head: from the skull's middle down
-   *  the sideways reach eases to it, reached at the 5th value (a share of the reach down; 1 when missing: at the chin),
-   *  so what hangs beside the jaw and the neck stays with the body (v3) */
-  bulge_extent?: [number, number, number] | [number, number, number, number] | [number, number, number, number, number]
-  /** the neck twists with the head: under what chinFollow moves with the head, the neck's column takes
-   *  `twist` of the head's sideways shift at the chin, fading to none `reach` face heights below the chin (0.45 when
-   *  missing). Missing: the neck stays with the body, as before */
-  neck?: { twist: number; reach?: number }
-  /** the jaw drop for builds whose edits measured none, as a share of the face height at the open frame (procJaw,
-   *  0.015, when missing) */
-  jaw?: number
-  /** the mesh lattice's cell (model px), pinned: a full-body model keeps the head-chest density (12) on its tall
-   *  canvas. Missing: from the canvas (format.ts latticeCell) */
-  lattice?: number
-  /** soft parts (format 4.3, parts.ts): regions that move on their own, an upright animal ear the first kind. Read
-   *  by readParts, which skips the kinds this player does not know and drops what is not valid */
-  parts?: PartDef[]
-}
-/** one swinging piece: a rope of points (root first, model px) pulled toward its drawn shape in the frame of what it
- *  hangs from, thrown by that root's acceleration, kept hanging down by gravity as far as `hang` says. Cubism's
- *  physics does the same with pendulums driving parameters; here the rope bends the layers' meshes directly */
-export interface ChainDef {
-  id: string
-  /** what the root moves with: the head (at `depth`, like a head layer) or the torso */
-  attach?: 'head' | 'body'; depth?: number
-  points: [number, number][]
-  /** pull toward the drawn shape at the root end and at the tip (1/s²): stiff roots, loose tips */
-  k: [number, number]
-  /** velocity damping (1/s) */
-  damp: number
-  /** how far the root's acceleration throws it (1: like a free pendulum) */
-  drive: number
-  /** 0: the shape turns with the head / torso; 1: it keeps hanging straight down when they tilt */
-  hang: number
-  /** idle sway at the tip (model px) and its rate (Hz) */
-  wind: number; freq?: number
-  /** how far a joint may leave its rest place (model px) */
-  limit?: number
-  /** skinning falloff (model px): between two chains a vertex takes the nearer one */
-  sigma?: number
-  /** how far from its line (model px) the chain still bends the layer, fading out to 1.6x that; none: the whole layer
-   *  (a strand, a tail). With it a chain bends one part of a big layer (a side volume of the back hair) and the rest
-   *  keeps the layer's hair springs */
-  reach?: number
-  /** degrees the chain bends (around its root) at a full expression, by expression param: an ahoge drooping when sad */
-  bias?: Record<string, number>
-}
-export const defaultRig = (): Rig => ({
-  yaw: 0.27, pitch: 0.22, roll: 0.5, bulge: 0.6,
-  hair: { front: [140, 11, 0.022, 70, 7], back: [48, 5.5, 0.06, 24, 3.5] }, hair_limit: 0.25,
-  wind: 1, breath: 1, sway: 1, brow: 0.06,
-  body: { yaw: 0.35, roll: 0.3, breath: 1, bust: 0 },
-})
-/** the deepest the bangs go when tuning.fringe pulls them out: the usual 0.15 bangs reach 2x; at 0.45 (3x) strands
- *  crossed the eyes on a turn. A layer drawn deeper keeps its own depth */
-export const FRINGE_MAX = 0.3
-/** Long hair lying on the shoulders and chest goes with the body, not the head. Moved with the head alone, on a large move of
- *  the head and the torso together it slid tens of pixels over the clothes, and what it had covered showed between the strands
- *  (light clothes in fragments through dark hair, a hard edge along a collar). Where the hair lies over the body (its coverage
- *  field, as the long hair's swing reads it) it takes this share of the head's motion less, from the neck down; beside the body
- *  and above the neck nothing changes. A model without tuning.hairRest gets the default; a still frame is the same either way */
-export const HAIR_REST_DEFAULT = 1
-export function hairRestOf(t: Partial<Tuning> | undefined): number {
-  const v = t?.hairRest
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 1) : HAIR_REST_DEFAULT
-}
-/** what tuning.fringe at `k` does to a layer of depth `d`: a factor on its depth, 1 at k = 1 exactly (nothing else read), so a
- *  character nobody moved it on draws as before bit for bit. Per layer, not per vertex: the fall-off at the skull's edge stays */
-export function fringeScale(d: number, k: number | undefined): number {
-  const f = typeof k === 'number' && Number.isFinite(k) && k >= 0 ? k : 1
-  if (f === 1 || !(d > 0)) return 1
-  return Math.min(Math.max(d, FRINGE_MAX), d * f) / d
-}
-/** how far tuning.fringe can go on a character whose bangs have depth `d` (2 at most; 0 when it has no bangs depth to scale) */
-export const fringeTop = (d: number) => (d > 0 ? Math.min(2, Math.max(d, FRINGE_MAX) / d) : 0)
 
 interface GLLayer {
   def: LayerDef
@@ -247,7 +73,7 @@ interface GLLayer {
   /** how much the vertex rests on the body (hair layers only): the body's coverage there, from the neck down, 0 in the bangs;
    *  the head's weight is wHead x (1 - hairRest x wHold) */
   wHold?: Float32Array
-  wBrow: Float32Array; browSide: Int8Array; wJaw: Float32Array
+  wBrow: Float32Array; browSide: Int8Array; browU: Float32Array; wJaw: Float32Array
   /** the most the brow field moves each vertex (model px; Infinity: no cap), from brow_lines' cap */
   browCap: Float32Array
   /** body (neckFollow): how much of the head's roll each vertex takes about the neck */
@@ -263,6 +89,8 @@ interface GLLayer {
   pivY?: Float32Array
   /** iris (lidCurve): that height at the iris's centre, where irisLid's drop is measured */
   pivC?: number
+  /** shine_*: sibling iris_* layer on the same eye, so half-blink lid drop and soft mask stay locked onto the iris */
+  irisRef?: GLLayer
   /** iris: how far it sits off its eye patch this frame (model px, at most 1): 0 at rest, where the stencil cuts it as
    *  always; above it the soft mask takes over (softIris). Eye patch: the channel of the mask texture its whites
    *  were drawn into this frame, -1 none (the stencil) */
@@ -278,9 +106,6 @@ interface GLLayer {
 }
 /** per vertex and bone (n x B, flat): the chain (index into Puppet.chainRuns), the segment its nearest point lies on, how
  *  far along it, the vertex's offset from that point, and its weight */
-/** an iris's room toward the nose (model px, nasalRoom): how far its eye's whites go on past its inner visible edge,
- *  the side the nose is on (+1: +x), that edge at rest, and the iris's visible width */
-interface Nasal { room: number; sign: number; inner: number; w: number }
 interface Skin { B: number; c: Int16Array; seg: Int16Array; t: Float32Array; ux: Float32Array; uy: Float32Array; w: Float32Array
   /** per vertex, how much of the chains it takes in all (0: out of their reach, skipped) */
   sum: Float32Array }
@@ -297,15 +122,49 @@ interface ChainRun {
 }
 
 const VS = `#version 300 es
-in vec2 aPos; in vec2 aUv; uniform vec4 uView; out vec2 vUv;
-void main(){ vUv=aUv; vec2 p=aPos*uView.xy+uView.zw; gl_Position=vec4(p.x,-p.y,0.,1.); }`
+in vec2 aPos; in vec2 aUv; uniform vec4 uView; out vec2 vUv; out vec2 vPos;
+void main(){ vUv=aUv; vPos=aPos; vec2 p=aPos*uView.xy+uView.zw; gl_Position=vec4(p.x,-p.y,0.,1.); }`
 /** uMode 0: a layer; 1: an eye's whites as coverage, into the mask texture; 2: an iris times its whites there (the
- *  channel uMaskSel picks, at this pixel), from the 0.5 cut the stencil makes (uSoft 0) to their alpha (1) */
+ *  channel uMaskSel picks, at this pixel), from the 0.5 cut the stencil makes (uSoft 0) to their alpha (1);
+ *  3: warm multiplicative cast shadow absorption (with blendFuncSeparate(ZERO, ONE_MINUS_SRC_COLOR, ZERO, ONE))
+ *  for 2.5D dynamic bangs shadow clipped to the face silhouette;
+ *  4: the hair's ring of light (luminance-adaptive, ink-preserving), added to the colour as far as the canvas is covered
+ *  there (blendFuncSeparate(DST_ALPHA, ONE, ZERO, ONE)), so a see-through canvas's half-covered hair tips stay premultiplied;
+ *  5: 2.5D directional 3D face-turn far-cheek multiplicative shading (clipped to face silhouette);
+ *  6: subtle upper-eyelid eye-socket depth shadow (multiplicative, clipped under shine_*) */
 const FS = `#version 300 es
-precision mediump float; in vec2 vUv; uniform sampler2D uTex; uniform float uAlpha; uniform float uCut; out vec4 o;
-uniform int uMode; uniform sampler2D uMask; uniform highp ivec2 uMaskOff; uniform vec4 uMaskSel; uniform float uSoft;
+precision mediump float; in vec2 vUv; in vec2 vPos; uniform sampler2D uTex; uniform float uAlpha; uniform float uCut; out vec4 o;
+uniform int uMode; uniform sampler2D uMask; uniform highp ivec2 uMaskOff; uniform vec4 uMaskSel; uniform float uSoft; uniform vec4 uLight;
 void main(){ vec4 c=texture(uTex,vUv); if(c.a<uCut) discard;
   if(uMode==1){ o=vec4(c.a); return; }
+  if(uMode==3){ float a=c.a*uAlpha; o=vec4(0.48*a,0.76*a,0.68*a,0.); return; }
+  if(uMode==4){
+    vec2 q=(vPos-uLight.xy)/uLight.zw;
+    float arch=q.y+0.24*q.x*q.x;
+    float band=exp(-arch*arch*44.0)*exp(-q.x*q.x*1.35);
+    float s1=0.5+0.5*sin(q.x*16.0+0.4)*cos(q.x*27.0-0.5);
+    float notch=0.22+0.78*pow(s1,1.35);
+    float lum=dot(c.rgb,vec3(0.299,0.587,0.114));
+    float inkKeep=smoothstep(0.09,0.24,lum);
+    float whiteGuard=1.0-0.55*smoothstep(0.78,0.98,lum);
+    float g=band*notch*inkKeep*whiteGuard*c.a*uAlpha;
+    vec3 tint=mix(c.rgb,vec3(1.0,0.99,0.97),0.46);
+    o=vec4(tint*g,0.); return;
+  }
+  if(uMode==5){
+    float dir=uLight.w;
+    float nx=(vPos.x-uLight.x)/max(1.0,uLight.z);
+    float side=smoothstep(0.18,1.05,nx*dir);
+    float vig=smoothstep(1.30,0.20,abs((vPos.y-uLight.y)/max(1.0,uLight.z)));
+    float a=side*vig*c.a*uAlpha;
+    o=vec4(0.42*a,0.72*a,0.66*a,0.); return;
+  }
+  if(uMode==6){
+    float ty=(vPos.y-uLight.y)/max(1.0,uLight.w);
+    float topBand=(1.0-smoothstep(0.02,0.26,ty))*smoothstep(-0.10,0.02,ty);
+    float a=topBand*c.a*uAlpha;
+    o=vec4(0.52*a,0.64*a,0.44*a,0.); return;
+  }
   if(uMode==2){ highp ivec2 q=ivec2(gl_FragCoord.xy)-uMaskOff, n=textureSize(uMask,0);
     float m=all(greaterThanEqual(q,ivec2(0)))&&all(lessThan(q,n))?dot(texelFetch(uMask,q,0),uMaskSel):0.;
     c*=mix(step(.5,m),m,uSoft); }
@@ -325,8 +184,6 @@ const VOWEL_IN = 0.65, VOWEL_OUT = 0.35
 /** how long after the last open frame the character still counts as talking (s): the gaps between syllables */
 const TALK_LATCH = 0.4
 
-/** cap (optional): per sample the most the brow may move there (model px), where it lies under opaque bangs */
-export type BrowLine = { x: number[]; bottom: number[]; lid: number[]; cap?: number[] }
 const interp = (xs: number[], ys: number[], x: number) => {
   if (x <= xs[0]) return ys[0]
   for (let i = 1; i < xs.length; i++) if (x <= xs[i]) return ys[i - 1] + ((ys[i] - ys[i - 1]) * (x - xs[i - 1])) / (xs[i] - xs[i - 1])
@@ -365,142 +222,7 @@ interface LoadExtras {
   keepMotion?: boolean
 }
 
-/** a layer's images, as they came in */
-interface LayerImages { main: HTMLImageElement; frames: HTMLImageElement[]; mask?: HTMLImageElement; talk?: HTMLImageElement; brows?: HTMLImageElement }
 
-interface Spring { x: number; y: number; vx: number; vy: number }
-const spring = (): Spring => ({ x: 0, y: 0, vx: 0, vy: 0 })
-/** The long hair's swing below the shoulders. Below the jaw, long hair follows the torso and its springs take only the head's speed,
- *  so its tips moved less than the hair at the shoulders. A pendulum hung between the hair's root and the neck, thrown by that point's
- *  acceleration (head and torso), swings the hair sideways from `top` head half-heights below the neck, rising to the hair's own
- *  bottom by the power `curve`; `freq` Hz and damping ratio `damp` (it settles by itself); `drive` how hard it is thrown at tuning 1;
- *  `limit` how far it may swing, in face widths at the tips (times the strength above 1). Over the body (its alpha blurred `bodyBlur`
- *  face widths) it is taken down by `body`, so a lock between an arm and the torso does not slide behind the arm in pieces. Only hair
- *  that hangs from the head swings: hair-layer pixels apart from it by more than 2 x `bridge` face widths (a scrap of a cape left in a
- *  hair layer) keep to the body as before. Strength = tuning.hairBack (or hair) x tuning.hairSway; at 0 every frame is as before */
-export const SWAY = { top: 0.5, curve: 1.3, freq: 1.1, damp: 0.2, drive: 1.0, limit: 0.35, body: 0.75, bodyBlur: 0.25, bridge: 0.12 }
-export interface SwayState { x: number; vx: number; px: number; pvx: number; ax: number; started: boolean }
-export const swayState = (): SwayState => ({ x: 0, vx: 0, px: 0, pvx: 0, ax: 0, started: false })
-/** a coverage map of the canvas: cells `g` model px wide, `w` x `h` of them, values 0-1 */
-export interface Field { g: number; w: number; h: number; a: Float32Array }
-/** lattice cells (the meshes' one lattice) of the hair that hangs from the head: `w` x `h` from lattice cell (`ox`, `oy`), 1 = hangs */
-export interface Hang { ox: number; oy: number; w: number; h: number; r: Uint8Array }
-
-/** one step of the swing: the pivot's x this step (model px), the strength (0 holds it still at 0), the face width (its limit). The
- *  pivot's acceleration is low-passed (~40 ms) so a tracked face's jitter does not shake it */
-export function stepSway(sw: SwayState, px: number, dt: number, strength: number, fw: number) {
-  // a number that is none (a NaN from anywhere) would stay in the pendulum for good: such a step is skipped, and a state
-  // gone bad starts again at rest
-  if (!Number.isFinite(px) || !Number.isFinite(dt) || !Number.isFinite(strength) || !Number.isFinite(fw)) return
-  if (![sw.x, sw.vx, sw.px, sw.pvx, sw.ax].every(Number.isFinite)) Object.assign(sw, swayState())
-  const inv = 1 / Math.max(dt, 1e-4), ks = Math.min(1, dt * 25)
-  if (!sw.started) Object.assign(sw, { px, pvx: 0, ax: 0, started: true })
-  const vx = sw.pvx + ((px - sw.px) * inv - sw.pvx) * ks
-  sw.ax += ((vx - sw.pvx) * inv - sw.ax) * ks
-  sw.px = px; sw.pvx = vx
-  if (strength === 0 && Math.abs(sw.x) < 1e-3 && Math.abs(sw.vx) < 1e-2) { sw.x = 0; sw.vx = 0; return }  // strength 0: as before, exactly
-  const w = 2 * Math.PI * SWAY.freq, a = -w * w * sw.x - 2 * SWAY.damp * w * sw.vx - SWAY.drive * strength * sw.ax
-  sw.vx += a * dt; sw.x += sw.vx * dt
-  const lim = SWAY.limit * fw * Math.max(1, strength)
-  if (Math.abs(sw.x) > lim) { sw.x = Math.sign(sw.x) * lim; sw.vx = 0 }
-}
-
-/** how much of the swing a hair vertex at height `y` takes: none at `top` and above, rising to all of it `len` below; none in the
- *  bangs (`f`); less over the body (`cover`, 0-1). One function of position for every hair layer, so no seam can open */
-export function swayWeight(y: number, top: number, len: number, f: number, cover: number) {
-  return (1 - f) * Math.pow(smooth(0, 1, (y - top) / Math.max(1, len)), SWAY.curve) * (1 - SWAY.body * cover)
-}
-
-/** which of the hair layers' lattice cells (`cells`, 1 = some hair layer draws there; `w` x `h`) hang from the head: flood-filled
- *  from those in the first `seed` rows (above the neck), across gaps of up to 2 x `bridge` cells (a hair tie, a ribbon the cut took
- *  out of a twin tail). What stays apart is a scrap of the clothes or the body that the cut left in a hair layer */
-export function hangingCells(cells: Uint8Array, w: number, h: number, seed: number, bridge: number) {
-  const out = new Uint8Array(w * h), stack: number[] = []
-  // the gaps bridged: each row widened, then each column, by a running count over the window (as long whatever the
-  // bridge: an untrusted model's face width sets it)
-  const b = Math.max(0, Math.floor(bridge)), a = widen(cells, w, h, b, 1, w), d = widen(a, h, w, b, w, 1)
-  for (let i = 0; i < Math.min(h, Math.max(0, seed)) * w; i++) if (cells[i]) { out[i] = 1; stack.push(i) }
-  while (stack.length) {
-    const i = stack.pop()!, x = i % w, y = (i - x) / w
-    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) {
-      if (j >= 0 && d[j] && !out[j]) { out[j] = 1; stack.push(j) }
-    }
-  }
-  return out
-}
-
-/** each cell set where a cell within `b` of it along a line is: `n` lines of `len` cells, `step` apart along a line and
- *  `across` apart between lines (rows: 1 and w; columns: w and 1). One pass per line, a running count over the window */
-function widen(src: Uint8Array, len: number, n: number, b: number, step: number, across: number) {
-  const out = new Uint8Array(src.length)
-  for (let l = 0; l < n; l++) {
-    const o = l * across
-    let count = 0
-    for (let k = 0; k <= Math.min(len - 1, b); k++) count += src[o + k * step]
-    for (let k = 0; k < len; k++) {
-      if (count) out[o + k * step] = 1
-      const add = k + b + 1, drop = k - b
-      if (add < len) count += src[o + add * step]
-      if (drop >= 0) count -= src[o + drop * step]
-    }
-  }
-  return out
-}
-
-/** whether the lattice point (gx, gy) borders a cell of the hair that hangs from the head; all of it does without a map */
-export function hangsAt(H: Hang | undefined, gx: number, gy: number) {
-  if (!H) return true
-  for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) {
-    const x = gx + dx - H.ox, y = gy + dy - H.oy
-    if (x >= 0 && y >= 0 && x < H.w && y < H.h && H.r[y * H.w + x]) return true
-  }
-  return false
-}
-
-/** a box blur of radius r cells, rows then columns, twice (close to a Gaussian); values stay within those given */
-export function blurField(a: Float32Array, w: number, h: number, r: number) {
-  let cur = Float32Array.from(a)
-  for (let pass = 0; pass < 2; pass++) {
-    const b = new Float32Array(cur.length), c = new Float32Array(cur.length)
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let s = 0, n = 0
-      for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) { s += cur[y * w + k]; n++ }
-      b[y * w + x] = s / n
-    }
-    for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
-      let s = 0, n = 0
-      for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) { s += b[k * w + x]; n++ }
-      c[y * w + x] = s / n
-    }
-    cur = c
-  }
-  return cur
-}
-
-/** the field at model point (x, y), bilinear; 0 without one */
-export function fieldAt(F: Field | undefined, x: number, y: number) {
-  if (!F) return 0
-  const fx = Math.min(F.w - 1, Math.max(0, x / F.g - 0.5)), fy = Math.min(F.h - 1, Math.max(0, y / F.g - 0.5))
-  const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(F.w - 1, x0 + 1), y1 = Math.min(F.h - 1, y0 + 1), u = fx - x0, v = fy - y0
-  const at = (xx: number, yy: number) => F.a[yy * F.w + xx]
-  return (at(x0, y0) * (1 - u) + at(x1, y0) * u) * (1 - v) + (at(x0, y1) * (1 - u) + at(x1, y1) * u) * v
-}
-
-/** the body's coverage, coarse (a cell a sixteenth of the face wide) and blurred SWAY.bodyBlur face widths: from its texture's
- *  alpha, or with `alpha` undefined (a texture the page may not read) from its box */
-export function coverField(L: { x: number; y: number; w: number; h: number }, canvas: [number, number], fw: number,
-  alpha?: (w: number, h: number, g: number) => Float32Array): Field {
-  const g = Math.max(4, fw / 16), w = Math.ceil(canvas[0] / g), h = Math.ceil(canvas[1] / g)
-  let a: Float32Array
-  if (alpha) a = alpha(w, h, g)
-  else {
-    a = new Float32Array(w * h)
-    for (let y = Math.max(0, Math.floor(L.y / g)); y < Math.min(h, Math.ceil((L.y + L.h) / g)); y++) {
-      for (let x = Math.max(0, Math.floor(L.x / g)); x < Math.min(w, Math.ceil((L.x + L.w) / g)); x++) a[y * w + x] = 1
-    }
-  }
-  return { g, w, h, a: blurField(a, w, h, Math.max(1, Math.round((SWAY.bodyBlur * fw) / g))) }
-}
 type Group = 'front' | 'back' | 'side'
 /** where hair at head height takes the side chain instead of the bangs' (rig.hair.side): from 0 to 1 between
  *  these distances from the head's centre line, in skull half-widths. One function of position, like place()'s f, so
@@ -514,10 +236,12 @@ export class Puppet {
   private anchorModel: ModelDef | null = null
   layers: GLLayer[] = []
   byId = new Map<string, GLLayer>()
+  /** the bangs the effects shade: the largest hair_front layer (a model's first one may be a sideburn) */
+  private bangs: GLLayer | null = null
   params: Params = defaultParams()
   prog: WebGLProgram
   uView: WebGLUniformLocation; uAlpha: WebGLUniformLocation; uTex: WebGLUniformLocation; uCut: WebGLUniformLocation
-  uMode: WebGLUniformLocation; uMaskOff: WebGLUniformLocation; uMaskSel: WebGLUniformLocation; uSoft: WebGLUniformLocation
+  uMode: WebGLUniformLocation; uMaskOff: WebGLUniformLocation; uMaskSel: WebGLUniformLocation; uSoft: WebGLUniformLocation; uLight: WebGLUniformLocation
   /** softIris: the whites of the eyes whose iris moved, drawn as they show this frame over the eyes' box (a channel
    *  each), and that box's size as allocated (it only grows) */
   maskFb: WebGLFramebuffer | null = null
@@ -525,7 +249,13 @@ export class Puppet {
   maskSize: [number, number] = [0, 0]
   /** per hair group a 2-segment chain [root->mid, mid->tip]: the bangs', long hair's (side hair takes either by where it
    *  lies, place()'s f), and the side hair's when the rig has one (rig.hair.side) */
-  chains: Record<Group, [Spring, Spring]> = { front: [spring(), spring()], back: [spring(), spring()], side: [spring(), spring()] }
+  chains: Record<Group, [Spring2, Spring2]> = { front: [makeSpring2(), makeSpring2()], back: [makeSpring2(), makeSpring2()], side: [makeSpring2(), makeSpring2()] }
+  /** the hair wave's L/R hair springs (dynamics.ts) */
+  hairField: HairFieldState = createHairField()
+  /** the eye jelly's springs (dynamics.ts) */
+  jelly: Record<'L' | 'R', EyeJelly> = { L: createEyeJelly(), R: createEyeJelly() }
+  private hairBuf = new Float64Array(12)
+  private shadowVerts: Float32Array | null = null
   lastHead = { x: 0, y: 0, roll: 0 }
   /** rig.hair_drive's pivot: the face's centre on the head, its smoothed velocity and acceleration (model px, s) */
   drive = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, started: false }
@@ -571,14 +301,23 @@ export class Puppet {
   private fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
   /** body layers take the hips' tilt and the hem on top (deform sets it per layer; hair has its own chains) */
   private fbParts = false
+  /** full-body hem mode for current layer: 'split' on dedicated skirt layer, 'merged' on single-layer body, 'none' on legs beneath split skirt */
+  private fbHemMode: 'none' | 'merged' | 'split' = 'none'
+  /** waistband pivot Y for a separated skirt layer so pleats arc smoothly from waist to hem */
+  private fbSkirtTop: number | undefined
+  /** true when the loaded full-body model has a separated skirt layer above body/legs (it drapes only with
+   *  full_body_wave; off, the model's body layers take the hem as before it) */
+  private hasSplitSkirt = false
   /** a full-body model's pose, worked out once per change (bodyOffset runs for every vertex): the waist's and the
    *  ankles' turns (rad, with their cos / sin), the hips' shift, the crouch and the dip (model px) */
-  private pv = { roll: NaN, cr: NaN, dp: NaN, mx: NaN, hs: NaN, tilt: NaN, aw: 0, cw: 1, sw: 0, aa: 0, ca: 1, sa: 0, x: 0, y: 0, dip: 0 }
+  private pv = { roll: NaN, yaw: NaN, cr: NaN, dp: NaN, mx: NaN, hs: NaN, tilt: NaN, aw: 0, cw: 1, sw: 0, aa: 0, ca: 1, sa: 0, x: 0, y: 0, dip: 0 }
   /** device pixels per CSS pixel at most (the power-saving mode draws at 1) */
   maxDpr = 2
   /** draw at exactly this many pixels (a video's frame) instead of the canvas's size on the page */
   size: [number, number] | null = null
   physicsScale = 1
+  /** the effects this frame draws (effectsOf: worked out in update(), from the tuning), none while keyforms are measured */
+  private fx: Readonly<Effects> = NO_EFFECTS
   hidden = new Set<string>()
   tuning: Tuning = defaultTuning()
   /** the bangs layer's own depth (0: none), which the brows over them (alt) were weighted with: tuning.fringe scales it */
@@ -588,6 +327,13 @@ export class Puppet {
   expr: Record<string, number> = {}
   /** displayed smile: eases toward params.smile so switching it never pops */
   smileShown = 0
+  /** toggle slots declared by the loaded model (toggles.ts), orthogonal to expressions */
+  private toggleStore = new ToggleStore()
+  /** brow transparency & 3-point curve shaping (model.brow_style or setBrowStyle()) */
+  private _browStyle: BrowStyle | null = null
+  /** eyelash end-of-blink damped spring state (facial.ts; 0 at rest) */
+  private lashSpring = new LashSpring()
+  private lidCurveActive = false
   /** mouth frame shown (0 the picture's own mouth, 1 half, 2 open, then round / wide / shut where the build has them, see vis): follows
    *  mouthOpen and vowel with hysteresis and a minimum hold, and switches at once. Any fade between two different
    *  drawings shows both half transparent (a pale double mouth), and while talking the frames change so often that a
@@ -743,6 +489,7 @@ export class Puppet {
     this.uMaskOff = gl.getUniformLocation(p, 'uMaskOff')!
     this.uMaskSel = gl.getUniformLocation(p, 'uMaskSel')!
     this.uSoft = gl.getUniformLocation(p, 'uSoft')!
+    this.uLight = gl.getUniformLocation(p, 'uLight')!
     gl.useProgram(p)
     gl.uniform1i(gl.getUniformLocation(p, 'uMask'), 1)
   }
@@ -789,6 +536,8 @@ export class Puppet {
   async loadModel(raw: ModelDef, image: (path: string) => Promise<HTMLImageElement>,
     { png = false, keyforms: keyformsComing, signal, onImage, keepMotion = false }: { png?: boolean; keyforms?: KeyformFile | Promise<KeyformFile | undefined> } & LoadExtras = {}) {
     const model = readModel(raw)
+    // a model with soft parts: their code comes along with the images, and is here before the model goes in
+    const partsCame = asksParts(model) ? loadParts() : undefined
     let asked = 0, came = 0
     const arrived = (i: HTMLImageElement) => { onImage?.(++came, asked); return i }
     // every image at once: a layer's second image waiting for its first cost a round trip each on a slow path
@@ -797,7 +546,7 @@ export class Puppet {
       const [main, frames, mask, talk, brows] = await Promise.all([load(L.texture), Promise.all((L.frames || []).map(load)),
         L.mask ? load(L.mask) : undefined, L.talk ? load(L.talk) : undefined, L.brow_tex ? load(L.brow_tex) : undefined])
       return { main, frames, mask, talk, brows }
-    })), keyformsComing])
+    })), keyformsComing, partsCame])
     if (signal?.aborted) throw signal.reason
     // before anything reaches the GPU (an image's size is known once it loads, before it is decoded in full)
     const most = Math.min(LIMITS.texture, (this.gl?.getParameter(this.gl.MAX_TEXTURE_SIZE) as number) || LIMITS.texture)
@@ -837,12 +586,13 @@ export class Puppet {
     this.freeMask()
   }
 
-  /** What goes on from the model before (`b`, as it was) to this one, built in its place: the hair groups' springs, each
-   *  swinging chain with the same id and as many joints, the torso's lag behind the head, the face's drive, the long hair's
-   *  swing, a full-body figure's motion, and the expressions as they show. For the same character edited and loaded again:
-   *  its next frame goes on from its last instead of starting at rest. Anything else of it starts as a new model's does */
+  /** What goes on from the model before (`b`, as it was) to this one, built in its place: the hair groups' springs, the
+   *  hair wave's and the eye jelly's, each swinging chain with the same id and as many joints, the torso's lag behind
+   *  the head, the face's drive, the long hair's swing, a full-body figure's motion, and the expressions as they show.
+   *  For the same character edited and loaded again: its next frame goes on from its last instead of starting at rest.
+   *  Anything else of it starts as a new model's does */
   private carryMotion(b: Puppet) {
-    for (const [g, c] of Object.entries(b.chains) as [Group, [Spring, Spring]][]) this.chains[g]?.forEach((q, i) => { if (c[i]) Object.assign(q, c[i]) })
+    for (const [g, c] of Object.entries(b.chains) as [Group, [Spring2, Spring2]][]) this.chains[g]?.forEach((q, i) => { if (c[i]) Object.assign(q, c[i]) })
     const runs = new Map(b.chainRuns.map((C) => [C.def.id, C]))
     for (const C of this.chainRuns) {
       const o = runs.get(C.def.id)
@@ -851,8 +601,11 @@ export class Puppet {
       C.W = [...o.W]; C.V = [...o.V]; C.acc = [...o.acc]; C.rho = o.rho; C.started = o.started; C.moving = o.moving; C.phase = o.phase
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
-      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown })
-    if (this.soft && b.soft) this.soft.carry(b.soft, this.time, partsGains(this.tuning ?? {}).cheek)
+      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown,
+      hairField: cloneHairField(b.hairField), jelly: { L: { ...b.jelly.L }, R: { ...b.jelly.R } } })
+    this.lashSpring.carry(b.lashSpring)
+    this.toggleStore.carry(b.toggleStore)
+    if (this.soft && b.soft) this.soft.carry(b.soft, this.time, partsGains(this.tuning).cheek)
     // the touch reaction goes on only onto a model with cheeks (another shows none: what it showed goes at once)
     const cheeks = this.soft?.hasCheeks ?? !!this.soft?.shifts.some((R) => R.kind === 'cheek')
     const hasExpr = (id: string) => !this.model?.expressions || this.model.expressions.some((e) => e.id === id)
@@ -898,6 +651,7 @@ export class Puppet {
       L.id === 'brows' || L.role === 'expr_brows' || L.brow_tex ? bangs : undefined)))
     this.layers = built
     this.byId = new Map(this.layers.map((l) => [l.def.id, l]))
+    this.bangs = built.filter((L) => L.def.group === 'hair_front').reduce<GLLayer | null>((a, L) => (!a || L.def.w * L.def.h > a.def.w * a.def.h ? L : a), null)
     this.soft = this.buildSoft(model)
     // each iris's room toward the nose: the nose lies toward the eyes' midpoint (a view with one eye has no limit)
     this.nasal = {}
@@ -913,11 +667,19 @@ export class Puppet {
         if (n) this.nasal[side] = n
       })
     }
+    // link each shine_* layer to its sibling iris_* layer so half-blink drop and soft eye mask stay pixel-locked
+    for (const side of ['L', 'R']) {
+      const irisL = this.layers.find((L) => L.def.role === `iris_${side}`)
+      if (!irisL) continue
+      for (const L of this.layers) if (L.def.role === `shine_${side}`) L.irisRef = irisL
+    }
+    this.lidCurveActive = false
     if (this.lidCurve && lidCurveFits(model)) {
       for (const side of ['L', 'R']) {
         const i = model.layers.findIndex((L) => L.role === `lid_${side}`)
         const line = i >= 0 ? closedLashLine(imgs[i].main, model.layers[i]) : null
         if (!line) continue  // no lash found: the single pivot, as before
+        this.lidCurveActive = true
         for (const L of this.layers) {
           if (L.def.role !== `eye_${side}` && L.def.role !== `iris_${side}` && L.def.role !== `shine_${side}`) continue
           L.pivY = new Float32Array(L.rest.length / 2)
@@ -926,14 +688,19 @@ export class Puppet {
         }
       }
     }
+    this._browStyle = sanitizeBrowStyle(model.brow_style)
     this.tuning = ownTuning(model)
     // the chest spring (rig.body.bust) follows the model; a model that saved 0 (all livliv.ai builds since 2025-11)
     // stays still. Breathing is separate, with the chest lift every other figure has
     this.rig = { ...defaultRig(), ...(model.rig || {}), hair: { ...defaultRig().hair, ...(model.rig?.hair || {}) },
       body: { ...defaultRig().body, ...(model.rig?.body || {}) } }
     this.expr = {}
+    // new ones, so the model before keeps its own: put back as it was if this one fails, or carried over from (carryMotion)
+    this.toggleStore = new ToggleStore(model.toggles)
+    this.lashSpring = new LashSpring()
     this.resetMouth(); this.talkLeft = 0
     this.fb = model.anchors.body ? fullBody(model.anchors, model.canvas) : null
+    this.hasSplitSkirt = !!this.fb && this.layers.some((L) => L.def.role === 'skirt')
     this.cutBottom = !this.fb && model.anchors.bottom_y >= model.canvas[1] - 4
     // all that carries over from frame to frame starts again: nothing of the model before moves this one (and a NaN
     // in the torso's smoothing once stayed there for good, whatever was loaded next)
@@ -950,6 +717,9 @@ export class Puppet {
     for (const L of this.layers) L.inParts = undefined
     this.reactIds = { key: [], ids: null }  // fresh key array per load so install() rollback leaves the old one untouched
     this.runFace = null; this.ownFace = null; this.reactRandom = null
+    if (!asksParts(model)) return null
+    if (!partsCode) throw new Error('the soft parts\' code has not come: a model with rig.parts goes in through loadModel')
+    const M = partsCode, { readParts, withinBudget, fieldOf, seeded, softRandom, REACT_SEED, latticeBox, vertexData, meshSlope, pullSlopes, foldCap } = M
     const warn = (why: string) => console.warn(`LivLiv: ${why}`)
     const parts = readParts(model, warn)
     if (!parts.length) return null
@@ -960,7 +730,7 @@ export class Puppet {
     const A = model.anchors, eyes = A.eyes ?? []
     const midX = eyes.length >= 2 ? eyes.reduce((n, e) => n + (e[0] + e[2]) / 2, 0) / eyes.length : A.face ? (A.face[0] + A.face[2]) / 2 : A.head.cx
     const seed = typeof this.partsSeed === 'number' && Number.isFinite(this.partsSeed) ? this.partsSeed : null
-    const rig = new SoftRig(kept.map((k) => k.p), A.head.cx, this.time, seed !== null ? seeded(seed) : softRandom(), kept.map((k) => k.field), midX)
+    const rig = new M.SoftRig(kept.map((k) => k.p), A.head.cx, this.time, seed !== null ? seeded(seed) : softRandom(), kept.map((k) => k.field), midX)
     this.reactRandom = seed !== null ? seeded(seed ^ REACT_SEED) : softRandom()
     for (const L of this.layers) {
       const [lx0, ly0, lx1, ly1] = latticeBox(L.def, cell), sets: NonNullable<GLLayer['inParts']> = []
@@ -1024,12 +794,12 @@ export class Puppet {
       const P = { ...defaultParams(), [key.param]: key.value }
       this.params = P
       this.body = { yaw: P.bodyX + P.angleX * B.yaw * tt, roll: P.bodyZ + P.angleZ * this.rig.body.roll * tt }
-      for (const c of Object.values(this.chains)) for (const q of c) Object.assign(q, spring())
+      for (const c of Object.values(this.chains)) for (const q of c) Object.assign(q, makeSpring2())
       Object.assign(this.bust, { x: 0, y: 0, vx: 0, vy: 0 })
       this.mouthW = [1, 0, 0]; this.smileShown = 0
-      this.kfOff = true
+      this.kfOff = true; const fx = this.fx; this.fx = NO_EFFECTS
       this.deform()
-      this.kfOff = false
+      this.kfOff = false; this.fx = fx
       for (const L of this.layers) {
         // "torso": one field for every body layer (a drawn view's neck and collar), where the file has one
         const has = (f: string) => !!key.fields[f] || !!key.same?.includes(f)
@@ -1065,7 +835,7 @@ export class Puppet {
     this.freeLayers(this.layers)
     this.freeMask()
     if (this.pickFb) { this.gl.deleteFramebuffer(this.pickFb); this.pickFb = null }
-    this.layers = []
+    this.layers = []; this.bangs = null
   }
 
   private freeLayers(layers: GLLayer[]) {
@@ -1132,7 +902,7 @@ export class Puppet {
     const rest = new Float32Array(pos)
     const wHead = new Float32Array(n), wPhys1 = new Float32Array(n), wPhys2 = new Float32Array(n), wSway = new Float32Array(n)
     const wHold = this.bodyCover && L.group !== 'head' && L.group !== 'body' ? new Float32Array(n) : undefined
-    const dep = new Float32Array(n), wBrow = new Float32Array(n), browSide = new Int8Array(n).fill(-1), wFront = new Float32Array(n)
+    const dep = new Float32Array(n), wBrow = new Float32Array(n), browSide = new Int8Array(n).fill(-1), browU = new Float32Array(n), wFront = new Float32Array(n)
     const browCap = new Float32Array(n).fill(Infinity)
     const wJaw = new Float32Array(n)
     const wNeck = this.neckFollow > 0 && L.group === 'body' ? new Float32Array(n) : undefined
@@ -1254,7 +1024,11 @@ export class Puppet {
           const line = A.brow_lines?.[side]
           if (!b || !line) return
           const w = browWeight(b, line, x, y)
-          if (w > wBrow[i]) { wBrow[i] = w; browSide[i] = side; browCap[i] = line.cap ? interp(line.x, line.cap, x) : Infinity }
+          if (w > wBrow[i]) {
+            wBrow[i] = w; browSide[i] = side; browCap[i] = line.cap ? interp(line.x, line.cap, x) : Infinity
+            const bw = Math.max(1e-3, b[2] - b[0]), rawU = Math.min(1, Math.max(0, (x - b[0]) / bw))
+            browU[i] = (b[0] + b[2]) * 0.5 < A.head.cx ? 1 - rawU : rawU
+          }
         })
       }
     }
@@ -1292,7 +1066,7 @@ export class Puppet {
     return {
       def: L, tex, frames: frameTex, mask: maskTex, talk: talkTex, browTex,
       vao, pos: pb, uvs: ub, tris: ib, count: idx.length, rest, out: new Float32Array(rest.length), tri, tw: img.naturalWidth || img.width, th: img.naturalHeight || img.height,
-      wHead, wPhys1, wPhys2, wSway, wHold, dep, wBrow, browSide, browCap, wFront, wJaw, wNeck, wTwist, fol, folB, alt,
+      wHead, wPhys1, wPhys2, wSway, wHold, dep, wBrow, browSide, browU, browCap, wFront, wJaw, wNeck, wTwist, fol, folB, alt,
       outB: folB ? new Float32Array(rest.length) : undefined, stencilRef: 0, soft: 0, maskCh: -1, skin, altSkin,
     }
   }
@@ -1391,10 +1165,25 @@ export class Puppet {
     return w
   }
 
-  /** a layer's opacity from its show / hide expressions (1 without them) */
+  /** the loaded model's toggle slots (labels by language, no label picked) */
+  get toggles(): Omit<ToggleInfo, 'label'>[] { return this.toggleStore.list() }
+  /** which slots are on (id: on) */
+  get toggleState(): Record<string, boolean> { return this.toggleStore.state() }
+  /** switch slots on and off (the offs first; one on in a group turns the others off), fading unless immediate */
+  setToggles(patch: Record<string, boolean>, immediate = false): void { this.toggleStore.setMany(patch, immediate) }
+
+  /** current brow style (transparency over bangs & 3-point curve), or null when default */
+  get browStyle(): BrowStyle | null {
+    return this._browStyle ? { ...this._browStyle, ...(this._browStyle.curve ? { curve: [...this._browStyle.curve] as [number, number, number] } : {}) } : null
+  }
+  /** live-update brow transparency / 3-point curve (null resets to default) */
+  setBrowStyle(style: BrowStyle | null) { this._browStyle = sanitizeBrowStyle(style) }
+  /** whether the loaded model has anchors.brow_lines (required for 3-point curved brow shaping) */
+  get hasBrowLines(): boolean { return !!this.model?.anchors?.brow_lines?.some(Boolean) }
+
+  /** how far the toggles and expressions show a layer (toggle, toggle_show, show, hide), whatever its role: 1 without them */
   private moodAlpha(d: LayerDef) {
-    const sum = (m?: Record<string, number>) => { let a = 0; for (const [k, v] of Object.entries(m || {})) a += v * this.exprValue(k); return Math.min(1, a) }
-    return (d.show ? sum(d.show) : 1) * (d.hide ? 1 - sum(d.hide) : 1)
+    return d.show || d.hide || d.toggle || d.toggle_show ? this.toggleStore.layerAlpha(d, (id) => this.exprOf(id)) : 1
   }
 
   /** whether render() will draw the layer this frame (deform() skips the rest) */
@@ -1402,19 +1191,16 @@ export class Puppet {
     const d = L.def, role = d.role || ''
     if (this.hidden.has(d.id)) return false
     if (d.group === 'body' ? this.bodyHidden : this.headHidden) return false
-    if ((d.show || d.hide) && this.moodAlpha(d) <= 0.01) return false
+    if (this.moodAlpha(d) <= 0.01) return false
     if (role === 'expr' || role === 'expr_brows') return this.exprAlpha(d) > 0.01
     if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen) > 0.01
     if (role === 'blush') {
       let a = 0
-      for (const [k, v] of Object.entries(d.blush || {})) a += v * this.exprValue(k)
+      for (const [k, v] of Object.entries(d.blush || {})) a += v * this.exprOf(k)
       return a > 0.01
     }
     return true
   }
-
-  /** an expression's weight as shown (smile eases, the others are set by the page) */
-  private exprValue(param: string) { return this.exprOf(param) }
 
   /** every chain one step: verlet rope pulled toward its drawn shape (counter-turned by the tilt as far as it hangs,
    *  bent by expressions, swayed by wind), thrown by its root's acceleration, its segments kept at length */
@@ -1436,7 +1222,7 @@ export class Puppet {
       const cr = Math.cos(-C.rho), sr = Math.sin(-C.rho)
       const lax = C.acc[0] * cr - C.acc[1] * sr, lay = C.acc[0] * sr + C.acc[1] * cr
       let bias = 0
-      for (const [k, v] of Object.entries(d.bias || {})) bias += v * this.exprValue(k)
+      for (const [k, v] of Object.entries(d.bias || {})) bias += v * this.exprOf(k)
       const turn = -C.rho * d.hang + (bias * Math.PI) / 180, ct = Math.cos(turn), st = Math.sin(turn)
       const f = d.freq ?? 0.5, wt = 2 * Math.PI * f * this.time + C.phase
       const wind = d.wind * g * this.rig.wind * (Math.sin(wt) + 0.4 * Math.sin(1.7 * wt + 2 * C.phase))
@@ -1509,11 +1295,26 @@ export class Puppet {
     }
     const bu = E ? u / ex : u, bv = E ? v / (v < 0 ? E[1] : E[2]) : v
     const bulge = R.bulge * Math.max(0, q === 1 ? 1 - bu * bu - bv * bv : 1 - Math.pow(bu * bu + bv * bv, q))
-    const z = bulge + depth
+    const relief = this.fx.relief
     const { cy, sy, cp, sp, cr, sr } = this.headTrig(P)
+    const turnAmt = Math.hypot(sy, sp)
+    const dz = relief > 0 && turnAmt > 1e-4 ? facialReliefZ(u, v, relief, sy) : 0
+    const z = bulge + depth + dz
     let u2 = u * cy + z * sy
     const z2 = -u * sy + z * cy
     let v2 = v * cp - z2 * sp
+    // Cheek/jaw contour 3D perspective taper strictly inside the skull/jaw silhouette (never pulls distant rigid twin-tail roots!)
+    if (relief > 0 && Math.abs(sy) > 1e-4) {
+      const headMask = 1 - smooth(0.95, 1.25, Math.hypot(u, v))
+      const jawOuter = Math.max(smooth(0.56, 0.94, Math.abs(u)), smooth(0.18, 0.62, v)) * headMask
+      if (jawOuter > 0) {
+        const kP = 0.16 * jawOuter * relief
+        const zYaw = Math.max(-0.45, Math.min(0.45, -u * sy))
+        const pScale = 1 / Math.max(0.88, 1 - kP * zYaw)
+        u2 *= pScale
+        v2 *= 1 + 0.14 * (pScale - 1)
+      }
+    }
     const dr = R.drift
     u2 += (dr ? dr[0] : 0.12) * sy; v2 -= (dr ? dr[1] : 0.08) * sp // whole head drifts a little toward the turn
     let X = h.cx + u2 * h.rx, Y = h.cy + v2 * h.ry
@@ -1534,11 +1335,13 @@ export class Puppet {
     // breathing: shoulders rise, the chest widens a little
     let dx = (x - h.cx) * 0.01 * br * t
     let dy = -br * 0.024 * h.ry * Math.pow(t, 1.3)
-    // turn-follow: the upper torso slides toward the turn, the far side compresses (reads as a rotation)
+    // turn-follow: the upper torso slides toward the turn, the far side compresses & subtly recedes (3D shoulder twist!)
     const yaw = this.body.yaw / 30
     const bw = 1.4 * fw
     const u = Math.max(-1.6, Math.min(1.6, (x - h.cx) / bw))
-    dx += yaw * bw * 0.16 * Math.pow(t, 1.2) * (1 - 0.18 * u * u) + yaw * (x - h.cx) * -0.04 * Math.sign(u) * t
+    const twistGain = this.fx.twist
+    dx += yaw * bw * 0.16 * Math.pow(t, 1.2) * (1 - 0.18 * u * u) + yaw * (x - h.cx) * (-0.04 - 0.055 * twistGain) * Math.sign(u) * t
+    if (twistGain > 0 && yaw !== 0) dy += shoulderTwistDy(u, t, yaw, h.ry, twistGain)
     // lean: rotate the upper body about a pivot below the hips
     const a = (this.body.roll * Math.PI / 180) * t
     if (a !== 0) {
@@ -1570,7 +1373,14 @@ export class Puppet {
     const yaw = (this.body.yaw / 30) * FB_GAIN
     const bw = 1.4 * fb.fw
     const u = Math.max(-1.6, Math.min(1.6, (x - h.cx) / bw))
-    dx += yaw * bw * 0.16 * Math.pow(t, 1.2) * (1 - 0.18 * u * u) + yaw * (x - h.cx) * -0.04 * Math.sign(u) * t
+    const twistGain = this.fx.twist
+    if (twistGain > 0 && yaw !== 0 && t > 0) {
+      const tw: [number, number] = [0, 0]
+      fullBodyTorsoTwist(u, t, yaw, bw, h.ry, twistGain, tw)
+      dx += tw[0]; dy += tw[1]
+    } else {
+      dx += yaw * bw * 0.16 * Math.pow(t, 1.2) * (1 - 0.18 * u * u) + yaw * (x - h.cx) * -0.04 * Math.sign(u) * t
+    }
     if (v.aw !== 0 && w > 0) {
       const rx = x - fb.hx, ry = y - fb.hy
       dx += (rx * (v.cw - 1) - ry * v.sw) * w; dy += (rx * v.sw + ry * (v.cw - 1)) * w
@@ -1611,14 +1421,17 @@ export class Puppet {
    *  by move.x frame widths (at most about FB_CAM_SWAY), the hips' shift, the crouch and the dip */
   private fbPose() {
     const v = this.pv, m = this.fbm
-    if (v.roll === this.body.roll && v.cr === this.crouch && v.dp === this.dip && v.mx === this.move.x && v.hs === m.hs
+    if (v.roll === this.body.roll && v.yaw === this.body.yaw && v.cr === this.crouch && v.dp === this.dip && v.mx === this.move.x && v.hs === m.hs
       && v.tilt === m.tilt) return v
     const fb = this.fb!, A = this.model.anchors
     const lean = (this.body.roll * FB_GAIN * Math.PI) / 180, lim = (FB_CAM_SWAY * Math.PI) / 180
     // a soft limit: a hard one stopped the sway dead at 3 degrees while the head still turned
     const cam = lim * Math.tanh(Math.atan2(this.move.x * fb.uw, Math.max(1, fb.ankleY - A.neck_y)) / lim)
-    const aw = lean * (1 - FB_ANKLE) - FB_SHOULDER_ANSWER * m.tilt, aa = lean * FB_ANKLE + cam
-    v.roll = this.body.roll; v.cr = this.crouch; v.dp = this.dip; v.mx = this.move.x; v.hs = m.hs; v.tilt = m.tilt
+    const fbWave = this.fx.waist
+    // Coordinated contrapposto waist lean on yaw turns (strictly 0 when body.yaw === 0; feet stay 0.000 px locked!)
+    const yawLean = (this.body.yaw / 30) * 0.042 * fbWave
+    const aw = lean * (1 - FB_ANKLE) - FB_SHOULDER_ANSWER * m.tilt + yawLean, aa = lean * FB_ANKLE + cam
+    v.roll = this.body.roll; v.yaw = this.body.yaw; v.cr = this.crouch; v.dp = this.dip; v.mx = this.move.x; v.hs = m.hs; v.tilt = m.tilt
     v.aw = aw; v.cw = Math.cos(aw); v.sw = Math.sin(aw); v.aa = aa; v.ca = Math.cos(aa); v.sa = Math.sin(aa)
     v.x = m.hs; v.y = -this.crouch * fb.uh; v.dip = -this.dip * fb.uh
     return v
@@ -1664,6 +1477,17 @@ export class Puppet {
       const band = y < fb.hy ? smooth(fb.hy - 1.3 * fw, fb.hy - 0.2 * fw, y) : below
       out[1] += m.tanTilt * (x - fb.hx) * band
     }
+    const wave = this.fx.hem
+    if (wave > 0) {
+      if (this.fbHemMode !== 'none') {
+        fullBodyHemWave(
+          x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
+          this.physicsScale, wave, out, this.fbHemMode === 'split', this.fbSkirtTop,
+        )
+      }
+      return
+    }
+    // full_body_wave off: the hem as before it, a skirt layer or not
     const top = fb.hy - 0.4 * fw
     if (B.hem_y != null && y > top) {
       const hem = B.hem_y
@@ -1676,10 +1500,14 @@ export class Puppet {
   }
 
   /** a full-body model's springs, one sub-step: the hips follow the upper body and shift their weight a little by
-   *  themselves, the hem hangs behind the hips and the sway. physicsScale scales all of it (0: they rest) */
+   *  themselves; when a dedicated skirt layer exists, the hem responds richly to waist/yaw inertia without touching legs,
+   *  otherwise stays strictly within the stock straight-leg envelope. physicsScale scales all of it (0: they rest) */
   private stepFb(dt: number) {
     const fb = this.fb!, m = this.fbm, t = this.time, A = this.model.anchors, fw = fb.fw, k = this.physicsScale
     const v = this.fbPose()
+    // a skirt layer of its own drapes only with full_body_wave: off, the hem springs as before it
+    const split = this.hasSplitSkirt && this.fx.hem > 0
+    const fbWave = split ? this.fx.hem : 0
     const slide = (this.body.yaw / 30) * FB_GAIN * 1.4 * fw * 0.16, leanMove = Math.sin(v.aw) * (fb.hy - A.neck_y)
     const idle = FB_HIP_IDLE * fw * (Math.sin((t * 2 * Math.PI) / 8.6) * 0.75 + Math.sin((t * 2 * Math.PI) / 3.9 + 1.1) * 0.25)
     const target = k * (FB_HIP_SLIDE * slide - FB_HIP_BACK * leanMove + this.fbIdle * idle)
@@ -1689,10 +1517,20 @@ export class Puppet {
     m.tanTilt = Math.tan(m.tilt)
     if (this.model.anchors.body!.hem_y == null) return
     m.breath = Math.sin(t * 1.7) * k  // the hem's slow breath across its width (partsOffset)
-    const push = -k * FB_HEM_LAG * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6)
-    const wind = k * FB_HEM_WIND * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
-    m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * m.hemV) * dt
-    m.hem = Math.max(-FB_HEM_MAX * fw, Math.min(FB_HEM_MAX * fw, m.hem + m.hemV * dt))
+    if (split) {
+      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.12 * fbWave
+      const yawDrive = slide * 0.32 * fbWave
+      const push = -k * FB_HEM_LAG * (1 + 0.12 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.45 + waistDrive + yawDrive)
+      const wind = k * FB_HEM_WIND * (1 + 0.10 * fbWave) * fw * (Math.sin(t * 1.25) + 0.45 * Math.sin(t * 2.7 + 0.6))
+      const hemLim = FB_HEM_MAX * 0.72 * fw
+      m.hemV += (-FB_HEM_K * 1.15 * (m.hem - push - wind) - FB_HEM_C * 1.25 * m.hemV - m.hv * 0.18 * fbWave) * dt
+      m.hem = Math.max(-hemLim, Math.min(hemLim, m.hem + m.hemV * dt))
+    } else {
+      const push = -k * FB_HEM_LAG * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6)
+      const wind = k * FB_HEM_WIND * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
+      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * m.hemV) * dt
+      m.hem = Math.max(-FB_HEM_MAX * fw, Math.min(FB_HEM_MAX * fw, m.hem + m.hemV * dt))
+    }
   }
 
   /** torso lags the head; the chest spring lags the torso (only when the rig asks for it) */
@@ -1804,7 +1642,6 @@ export class Puppet {
     const lim = A.head.ry * R.hair_limit
     for (const key of (R.hair.side ? ['front', 'back', 'side'] : ['front', 'back']) as Group[]) {
       const [k1, c1, g, k2, c2] = cfg[key]
-      const [a, b] = this.chains[key]
       // the feel settings' two hair sliders: every hair vertex blends the two chains by one field of its position (place()'s
       // f), so two levels part smoothly across the bangs' edge instead of tearing a seam
       // the side hair goes with the bangs' slider: both frame the face at head height
@@ -1812,20 +1649,12 @@ export class Puppet {
       const wind = key === 'side' ? Math.sin(this.time * 1.5 + 0.7) * 1.2 * s * R.wind
         : Math.sin(this.time * (key === 'front' ? 1.9 : 1.15)) * (key === 'front' ? 0.6 : 1.8) * s * R.wind
       const gravity = -P.angleZ * 0.2 * s
-      let ax = -k1 * (a.x - wind - gravity) - c1 * a.vx - vx * g * k1 * 0.06 * s
-      let ay = -k1 * a.y - c1 * a.vy - vy * g * k1 * 0.04 * s
-      if (D) {
-        const m = (key === 'front' ? D[0] : key === 'back' ? D[1] : D[2] ?? D[0]) * s
-        ax -= dv.ax * m; ay -= dv.ay * m
-      }
-      a.vx += ax * dt; a.vy += ay * dt; a.x += a.vx * dt; a.y += a.vy * dt
-      const bx = -k2 * (b.x - a.x * 1.6) - c2 * b.vx
-      const by = -k2 * (b.y - a.y * 1.4) - c2 * b.vy
-      b.vx += bx * dt; b.vy += by * dt; b.x += b.vx * dt; b.y += b.vy * dt
-      for (const q of [a, b]) {
-        q.x = Math.max(-lim, Math.min(lim, q.x)); q.y = Math.max(-lim * 0.6, Math.min(lim * 0.6, q.y))
-      }
+      const drive = D ? (key === 'front' ? D[0] : key === 'back' ? D[1] : D[2] ?? D[0]) : 0
+      stepSpring2(this.chains[key], dt, k1, c1, g, k2, c2, CHAIN_THROW, vx, vy, dv.ax, dv.ay, drive, wind, gravity, s, lim)
     }
+    // the hair wave's L/R springs and the eye jelly (dynamics.ts)
+    stepHairField(this.hairField, dt, this.time, P, this.tuning, R.hair, D, R.wind, lim, this.physicsScale, this.fx.hairWave, vx, vy, dv.ax, dv.ay, !!this.fb)
+    stepEyeJellyPair(this.jelly, dt, P, Math.max(40, A.face[2] - A.face[0]), vx, vy, this.physicsScale, this.fx.jelly)
     this.stepSway(dt)
   }
 
@@ -1836,7 +1665,10 @@ export class Puppet {
     this.time += dt
     const P = this.params
     this.smileShown += (P.smile - this.smileShown) * Math.min(1, dt * 7)
+    this.toggleStore.step(dt)
     this.stepMouth(dt)
+    this.fx = effectsOf(this.tuning, this.model.profile?.id === 'mascot', this.keys.length > 0, this.physicsScale)
+    this.lashSpring.trigger(dt, P.eyeLOpen, P.eyeROpen, this.lidCurveActive, this.fx.lash, this.physicsScale)
     // inputs never leave their range (webcam yaw can overshoot); the rig maps the range to a modest turn
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))) // sub-step physics for stability
@@ -1848,6 +1680,7 @@ export class Puppet {
     for (let i = 0; i < steps; i++) {
       const subDt = dt / steps, t = this.time - dt + (i + 1) * subDt
       this.stepBody(subDt); this.stepPhysics(subDt); this.stepChains(subDt)
+      if (dt > 0) this.lashSpring.step(subDt)
       if (soft?.turns.length) this.stepSoft(subDt, t, gains!.ear)
       if (this.fb) this.stepFb(subDt)
       if (soft?.shifts.length) this.stepShift(subDt, t, gains!.cheek, gains!.mass)
@@ -1865,7 +1698,15 @@ export class Puppet {
     const hp: [number, number] = [0, 0], bp: [number, number] = [0, 0]
     const [liftUp, liftDown] = browLimits(A, A.head.ry * this.rig.brow)
     const lift = (v: number) => (v > 0 ? Math.min(1, v) * liftUp : Math.max(-1, v) * liftDown)
-    const browLift = [lift(P.browLY), lift(P.browRY)]
+    const hf = this.hairField, jelly = this.jelly
+    const fx = this.fx
+    const jellyOn = fx.jelly > 0
+    const shineLive = fx.shine > 0
+    const talkC = computeTalkCoupling(P, this.time, Math.max(40, A.face[3] - A.face[1]), this.physicsScale, fx.talk)
+    const browLift = [
+      lift(P.browLY) + (jellyOn ? Math.max(0, jelly.L.lo) * 0.45 * liftUp : 0) + talkC.browSpeechLift * liftUp,
+      lift(P.browRY) + (jellyOn ? Math.max(0, jelly.R.lo) * 0.45 * liftUp : 0) + talkC.browSpeechLift * liftUp,
+    ]
     // the jaw follows the frame shown (each frame was drawn with its own jaw drop), opening a little further with mouthOpen
     const mo = Math.min(1, Math.max(0, P.mouthOpen))
     let jawDrop = 0
@@ -1876,6 +1717,11 @@ export class Puppet {
     const pt: [number, number] = [0, 0]
     const swayX = this.kfOff ? 0 : this.sway.x
     const sideOn = !!this.rig.hair.side
+    const hw = fx.hairWave
+    const waveOn = hw > 0
+    const sWaveF = waveOn ? this.physicsScale * (this.tuning.hairFront ?? this.tuning.hair) : 0
+    const sWaveB = waveOn ? this.physicsScale * (this.tuning.hairBack ?? this.tuning.hair) : 0
+    const hb = (this.hairBuf ??= new Float64Array(12))
     const place = (x: number, y: number, wh: number, dep: number, w1: number, w2: number, f: number) => {
       // a point that moves with the head alone takes nothing of the torso: no need to work it out
       if (wh < 1) this.bodyOffset(x, y, P, bp); else { bp[0] = 0; bp[1] = 0 }
@@ -1885,20 +1731,26 @@ export class Puppet {
         X = X * (1 - wh) + (hp[0] + neckBody[0]) * wh
         Y = Y * (1 - wh) + (hp[1] + neckBody[1]) * wh
       }
-      if ((w1 > 0 || w2 > 0) && sideOn) {
-        // the side chain takes the head-height share (f) by how far out the point lies, one function of position
-        const b = this.chains.back, chain = this.chains.front, sc = this.chains.side
-        const sd = smooth(SIDE_AT[0], SIDE_AT[1], Math.abs(x - A.head.cx) / A.head.rx), ff = f * (1 - sd), fs = f * sd
-        const c0x = chain[0].x * ff + sc[0].x * fs + b[0].x * (1 - f), c0y = chain[0].y * ff + sc[0].y * fs + b[0].y * (1 - f)
-        const c1x = chain[1].x * ff + sc[1].x * fs + b[1].x * (1 - f), c1y = chain[1].y * ff + sc[1].y * fs + b[1].y * (1 - f)
-        X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
-      } else if (w1 > 0 || w2 > 0) {
-        const b = this.chains.back
-        const chain = this.chains.front
-        // blend the bangs chain into the long-hair chain at the seam
-        const c0x = chain[0].x * f + b[0].x * (1 - f), c0y = chain[0].y * f + b[0].y * (1 - f)
-        const c1x = chain[1].x * f + b[1].x * (1 - f), c1y = chain[1].y * f + b[1].y * (1 - f)
-        X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+      if (w1 > 0 || w2 > 0) {
+        if (waveOn) {
+          const u = (x - A.head.cx) / Math.max(1, A.head.rx)
+          sampleHairLR(hf, u, this.time, hw, sWaveF, sWaveB, this.chains.front, sideOn ? this.chains.side : null, this.chains.back, hb)
+          const sd = smooth(SIDE_AT[0], SIDE_AT[1], Math.abs(u)), ff = f * (1 - sd), fs = f * sd
+          const c0x = hb[0] * ff + hb[4] * fs + hb[8] * (1 - f), c0y = hb[1] * ff + hb[5] * fs + hb[9] * (1 - f)
+          const c1x = hb[2] * ff + hb[6] * fs + hb[10] * (1 - f), c1y = hb[3] * ff + hb[7] * fs + hb[11] * (1 - f)
+          X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        } else if (sideOn) {
+          const b = this.chains.back, fr = this.chains.front, sc = this.chains.side
+          const sd = smooth(SIDE_AT[0], SIDE_AT[1], Math.abs(x - A.head.cx) / A.head.rx), ff = f * (1 - sd), fs = f * sd
+          const c0x = fr[0].x * ff + sc[0].x * fs + b[0].x * (1 - f), c0y = fr[0].y * ff + sc[0].y * fs + b[0].y * (1 - f)
+          const c1x = fr[1].x * ff + sc[1].x * fs + b[1].x * (1 - f), c1y = fr[1].y * ff + sc[1].y * fs + b[1].y * (1 - f)
+          X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        } else {
+          const b = this.chains.back, fr = this.chains.front
+          const c0x = fr[0].x * f + b[0].x * (1 - f), c0y = fr[0].y * f + b[0].y * (1 - f)
+          const c1x = fr[1].x * f + b[1].x * (1 - f), c1y = fr[1].y * f + b[1].y * (1 - f)
+          X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        }
       }
       pt[0] = X; pt[1] = Y
     }
@@ -1936,8 +1788,14 @@ export class Puppet {
       softC = Math.cos(roll); softS = Math.sin(roll)
       if (!this.kfOff) this.softRoll = [softC, softS]
     }
+    const browCurve = !this.kfOff ? this._browStyle?.curve : undefined
+    const hasBrowCurve = !!browCurve && (browCurve[0] !== 0 || browCurve[1] !== 0 || browCurve[2] !== 0)
+    const hasSplitSkirt = this.hasSplitSkirt && fx.hem > 0
     for (const L of this.layers) {
+      const isSplitSkirt = L.def.role === 'skirt'
       this.fbParts = !!this.fb && L.def.group === 'body'
+      this.fbHemMode = !this.fb || L.def.group !== 'body' ? 'none' : hasSplitSkirt ? (isSplitSkirt ? 'split' : 'none') : 'merged'
+      this.fbSkirtTop = isSplitSkirt ? L.def.y + 0.08 * L.def.h : undefined
       // a layer not drawn this frame (an expression that is off, closed lashes on an open eye) is not moved either;
       // measuring keyforms needs every layer where the rig puts it
       if (!this.kfOff && !this.shown(L)) continue
@@ -1949,12 +1807,26 @@ export class Puppet {
       const eyeSide = role.endsWith('_L') ? 'L' : role.endsWith('_R') ? 'R' : ''
       const isEye = role.startsWith('eye_') || role.startsWith('iris_') || role.startsWith('shine_')
       const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
-      const squash = 0.12 + 0.88 * open
+      const jEye = jellyOn && (eyeSide === 'L' || eyeSide === 'R') ? this.jelly[eyeSide] : null
+      // Fade happy squint to 0 as the lid closes so rapid double-blinks always shut 100% tight;
+      // upper-lid reopen bounce (lashOff / jEye.lo) applies strictly above the lid pivot (`y < py`) so lower lashes stay anchored!
+      const openEff = role.startsWith('eye_')
+        ? Math.min(1.06, Math.max(0, open - talkC.eyeHappySquint * smooth(0.25, 0.75, open)))
+        : open
+      const squash = 0.12 + 0.88 * openEff
       const iris = role.startsWith('iris_')
+      const shine = role.startsWith('shine_')
       let ix = 0, iy = 0
-      if (iris && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
-      // (a model with swinging chains: its highlights follow the gaze too)
-      if (this.chained && role.startsWith('shine_') && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
+      if (iris && d.range) {
+        ix = P.eyeBallX * d.range[0] * gz + (jEye ? jEye.ix : 0)
+        iy = -P.eyeBallY * d.range[1] * gz + (jEye ? jEye.iy : 0)
+      }
+      // highlights follow the gaze on a model with chains (as always), and on any model that turns on eye_shine,
+      // with the eyes' jelly bounce on top when that is on
+      if (shine && d.range && (shineLive || this.chained)) {
+        ix = P.eyeBallX * d.range[0] * gz + (jEye ? jEye.sx : 0)
+        iy = -P.eyeBallY * d.range[1] * gz + (jEye ? jEye.sy : 0)
+      }
       // irisNasal: past its room toward the nose the inner edge stays put and the far edge travels on (at a
       // vertex the shift is nx + nk * its rest x); the eye's highlights go with it
       let nx = ix, nk = 0
@@ -1964,28 +1836,62 @@ export class Puppet {
         nk = -(far - nz.room) / nz.w; nx = nz.sign * nz.room - nk * nz.inner
       }
       // irisLid: an iris with gaze travel drops a little (irisDrop of the way the squash moves its centre) and
-      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it
+      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it.
+      // shine_* layers on the same eye inherit the sibling iris's exact drop & lid-clip tracking so highlights stay locked
+      // to the iris during half-blinks (at open = 1, 1 - squash = 0 -> Rest frame is bit-for-bit identical)
       const lidIris = iris && this.irisLid && !!d.pivot && !!d.range && (d.range[0] > 0 || d.range[1] > 0)
+      const sib = shine ? L.irisRef : undefined, sibD = sib?.def
+      const lidShine = shine && shineLive && this.irisLid && !!d.pivot && !!sibD && !!sibD.pivot && !!sibD.range && (sibD.range[0] > 0 || sibD.range[1] > 0)
+      const lidTrack = lidIris || lidShine
       if (lidIris) iy += this.irisDrop * (1 - squash) * ((L.pivC ?? d.pivot![1]) - (d.y + d.h / 2))
-      // how far it sits off its eye patch: a glance, and the lid's travel over it
-      if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + (lidIris ? (1 - squash) * d.h / 2 : 0))
-      // highlights breathe a little and now and then sparkle (a quick swell), each eye on its own phase (chained models)
-      const tw = this.chained && role.startsWith('shine_') ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      else if (lidShine) iy += this.irisDrop * (1 - squash) * ((sib!.pivC ?? sibD!.pivot![1]) - (sibD!.y + sibD!.h / 2))
+      // how far it sits off its eye patch: a glance, jelly bounce, and the lid's travel over it
+      const jSq = iris && jEye && d.range && (d.range[0] > 0 || d.range[1] > 0) ? jEye.sq : 0
+      if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + Math.abs(jSq) * 12 + (lidIris ? (1 - squash) * d.h / 2 : 0))
+      else if (shine && sib && shineLive) L.soft = Math.max(sib.soft, jEye ? Math.min(1, Math.hypot(jEye.sx, jEye.sy)) : 0)
+      // eyelash end-of-blink damped overshoot on upper lid (y < py); LashSpring owns lidCurve eyes, jEye.lo covers classic eyes
+      const lashOff = !this.kfOff && role.startsWith('eye_')
+        ? (L.pivY
+          ? (eyeSide === 'L' ? this.lashSpring.l : eyeSide === 'R' ? this.lashSpring.r : 0)
+          : (jEye ? 0.88 * jEye.lo * smooth(0.15, 0.55, open) : 0))
+        : 0
+      // highlights breathe and now and then sparkle, each eye on its own phase: with eye_shine (strictly 1 at rest,
+      // time 0), else on a model with chains as always; and they pulse with the eyes' jelly when that is on
+      const twBase = !shine ? 1
+        : shineLive ? (this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1)
+        : this.chained ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      const tw = shine && jEye ? twBase * (1 + jEye.sp) : twBase
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
       // a layer hanging from one point: where the head puts that point, turned with the head's roll
       let rgx = 0, rgy = 0
       if (d.rigid) { this.headXform(d.rigid[0], d.rigid[1], d.depth, P, hp); rgx = hp[0] + neckBody[0]; rgy = hp[1] + neckBody[1] }
       const rc = Math.cos(roll), rs = Math.sin(roll)
+      const irEmo = iris && d.range && (d.range[0] > 0 || d.range[1] > 0) ? talkC.irisEmotionScale : 1
+      const irSx = (1 - 0.55 * jSq) * irEmo, irSy = (1 + jSq) * irEmo
+      const cheekOn = d.id === 'face' && talkC.cheekLiftPx > 0
+      const glassesGain = d.id === 'glasses' || d.role === 'glasses' ? fx.relief : 0
+      const glassesOn = glassesGain > 0
       for (let i = 0; i < n; i++) {
         let x = r[2 * i], y = r[2 * i + 1]
         if (tw !== 1) { x = tcx + (x - tcx) * tw; y = tcy + (y - tcy) * tw }
+        if (jSq !== 0 || irEmo !== 1) { x = tcx + (x - tcx) * irSx; y = tcy + (y - tcy) * irSy }
+        if (cheekOn) {
+          const cu = (Math.abs((x - A.head.cx) / Math.max(1, A.head.rx)) - 0.50) / 0.28
+          const cv = ((y - A.head.cy) / Math.max(1, A.head.ry) - 0.26) / 0.22
+          const cw = Math.exp(-(cu * cu + cv * cv))
+          if (cw > 0.01) y -= talkC.cheekLiftPx * cw
+        }
         if (isEye && d.pivot) {
           const py = L.pivY ? L.pivY[i] : d.pivot[1]
           x += nx + nk * r[2 * i]; y += iy
-          if (!lidIris || y > py) y = py + (y - py) * squash
+          if (!lidTrack || y > py) {
+            const sq = lashOff !== 0 && y < py ? squash + lashOff : squash
+            y = py + (y - py) * sq
+          }
         }
         if (L.browSide[i] >= 0) {  // at most the cap where the brow lies under opaque bangs
-          const v = browLift[L.browSide[i]]
+          let v = browLift[L.browSide[i]]
+          if (hasBrowCurve) v += browCurveDelta(L.browU[i], browCurve!, liftUp, liftDown)
           y -= Math.sign(v) * Math.min(Math.abs(v), L.browCap[i]) * L.wBrow[i]
         }
         if (jawDrop > 0 && L.wJaw[i] > 0) y += jawDrop * L.wJaw[i]
@@ -1993,7 +1899,9 @@ export class Puppet {
           const vx = x - d.rigid[0], vy = y - d.rigid[1]
           pt[0] = rgx + vx * rc - vy * rs; pt[1] = rgy + vx * rs + vy * rc
         } else {
-          place(x, y, L.wHold && holdK > 0 ? L.wHead[i] * (1 - holdK * L.wHold[i]) : L.wHead[i], fringeL === 1 ? L.dep[i] : L.dep[i] * fringeL,
+          const gz = glassesOn ? glassesReliefZ((x - A.head.cx) / Math.max(1, A.head.rx), glassesGain) : 0
+          place(x, y, L.wHold && holdK > 0 ? L.wHead[i] * (1 - holdK * L.wHold[i]) : L.wHead[i],
+            (fringeL === 1 ? L.dep[i] : L.dep[i] * fringeL) + gz,
             L.wPhys1[i], L.wPhys2[i], L.wFront[i])
           if (swayX !== 0 && L.wSway[i] > 0) pt[0] += swayX * L.wSway[i]
         }
@@ -2072,7 +1980,7 @@ export class Puppet {
    *  layer at one place moves by exactly the same amount (parts.ts moveVertices); a layer that draws from outB (brows
    *  over the bangs) moves it alike */
   private applySoft(L: GLLayer, rc: number, rs: number) {
-    const runs = this.soft!.runs
+    const runs = this.soft!.runs, { moveVertices } = partsCode!
     for (const s of L.inParts!) moveVertices(runs[s.k], s.i, s.d, L.out, L.outB, rc, rs)
   }
 
@@ -2080,6 +1988,7 @@ export class Puppet {
   private touchIds(): ReactionIds | null {
     const r = this.touchReaction as unknown as Record<string, unknown> | null
     if (!r || typeof r !== 'object' || !this.model) return null
+    const { REACT_POOL_MAX, reactionIds } = partsCode!
     const c = (this.reactIds ??= { key: [], ids: null }), K = c.key
     const p = r.poke as Record<string, unknown> | undefined
     const m = r.many as Record<string, unknown> | undefined
@@ -2099,12 +2008,13 @@ export class Puppet {
   /** the touch reaction, a frame: the expression the run of presses picks (reactionPick, the run's drawn one in place of
    *  the tap's), and the faces eased toward it (stepReactions): a new one comes in full over the last before that one
    *  goes */
-  private stepReaction(dt: number, cheekGain = partsGains(this.tuning ?? {}).cheek) {
+  private stepReaction(dt: number, cheekGain = partsGains(this.tuning).cheek) {
     const S = this.soft
     if (!(S?.hasCheeks ?? S?.shifts.some((R) => R.kind === 'cheek'))) { this.reactFaces = []; return }
     const ids = this.touchIds()
     // the cheeks off, or a reaction with nothing this model shows: none at once (a frame as without them)
     if (!(cheekGain > 0) || (ids && !ids.tap && !ids.pool.length && this.runFace === null && !ids.poke && !ids.many && !ids.hold)) { this.reactFaces = []; return }
+    const { reactionPick, reactionOn, stepReactions } = partsCode!
     const held = !!S!.held, t = S!.touchT
     const id = ids ? reactionPick(ids, this.pressN, t, held, this.time, this.runFace) : null
     const other = (this.smileChosen && id !== 'smile') || Object.entries(this.expr).some(([k, v]) => k !== id && v > 0.01)
@@ -2129,6 +2039,7 @@ export class Puppet {
     const S = this.soft
     if (!S || !this.model) return false
     if (phase === 'down') {
+      const { TAKE, REACT_GAP, DENT_R, reactionGoesOn, reactionDraw, reactionRun, softRandom, dentNorm } = partsCode!
       if (!(S.hasCheeks ?? S.shifts.some((R) => R.kind === 'cheek')) || !Number.isFinite(x) || !Number.isFinite(y) || !(partsGains(this.tuning).cheek > 0)) return false
       const face = this.byId.get('face') ?? this.layers.find((L) => L.def.group === 'head' && L.inParts?.some((s) => S.runs[s.k].kind === 'cheek') && this.shown(L))
       const rest = (face && restOn({ id: face.def.id, group: face.def.group, rest: face.rest, out: face.out, tri: face.tri }, x, y)) || [x, y]
@@ -2334,7 +2245,7 @@ export class Puppet {
     this.lastView = [sx, sy, ox, oy, w, h]
     this.anchorModel = this.model
     const P = this.params
-    const drawMouth = (L: GLLayer) => {
+    const drawMouth = (L: GLLayer, a: number) => {
       // one frame, opaque (stepMouth switches them); within a frame the opening keeps moving a little:
       // every open frame stretches down from the mouth's top edge as mouthOpen grows
       const m = Math.min(1, Math.max(0, P.mouthOpen)), f = this.mouthFrame
@@ -2348,7 +2259,7 @@ export class Puppet {
         const fade = this.chinFollow ? L.wJaw : undefined
         for (let i = 1; i < verts.length; i += 2) verts[i] += (L.rest[i] - py) * (k - 1) * (fade ? 1 - fade[i >> 1] : 1)
       }
-      this.drawLayer(L, L.frames[f], 1, verts)
+      this.drawLayer(L, L.frames[f], a, verts)
     }
     // while talking the mouth frames are drawn above the expression layers: every expression patch holds its own still
     // mouth (a smile, a pout), and chat keeps the reply's expression on while the voice plays, so the character talked
@@ -2356,7 +2267,7 @@ export class Puppet {
     // biggest mouth where the voice is quietest. Once the voice stops, the expression's own mouth shows
     const lastExpr = this.talkLeft > 0 ? this.layers.findLastIndex((l) => l.def.role === 'expr') : -1
     const exprShown = (d: LayerDef) => this.exprAlpha(d)
-    let deferred: GLLayer | null = null
+    let deferred: [GLLayer, number] | null = null
     // the brows an expression drew, once, right after the last brows layer: above the bangs, over the neutral
     // brows fading out and the expression's own brow zone (expr_brows) fading in
     const lastBrow = this.layers.findLastIndex((l) => l.def.id === 'brows' || l.def.role === 'expr_brows')
@@ -2366,60 +2277,101 @@ export class Puppet {
       if (this.headHidden) return
       for (const E of this.layers) {
         if (E.browTex && E.def.role === 'expr' && !this.hidden.has(E.def.id) && !(this.only && !this.only(E.def))) {
-          const a = exprShown(E.def)
+          const a = exprShown(E.def) * this.moodAlpha(E.def)
           if (a > 0.01) this.drawLayer(E, E.browTex, a, E.outB)
         }
       }
     }
     let ref = 0
+    const fx = this.fx, bs = fx.shadow, gs = fx.shading
+    const shadowOn = bs > 0 && !this.headHidden && !this.only && !!this.bangs && this.bangs.def.depth > 0
+    const glossOn = gs > 0 && !this.headHidden && !this.only
+    let headCtrX = hd.cx, headCtrY = hd.cy
+    if (glossOn) {
+      const nb: [number, number] = [0, 0], hp: [number, number] = [0, 0]
+      this.bodyOffset(hd.cx, A.neck_y, P, nb)
+      this.headXform(hd.cx, hd.cy, 0, P, hp)
+      headCtrX = hp[0] + nb[0]; headCtrY = hp[1] + nb[1]
+    }
+    let faceStencil = false
     for (let li = 0; li < this.layers.length; li++) {
       const L = this.layers[li]
       const d = L.def, role = d.role || ''
-      if (deferred && li > lastExpr) { drawMouth(deferred); deferred = null }
+      if (deferred && li > lastExpr) { drawMouth(...deferred); deferred = null }
       if (!newBrows && li > lastBrow) drawNewBrows()
       if (this.hidden.has(d.id) || (d.group === 'body' ? this.bodyHidden : this.headHidden) || (this.only && !this.only(d))) continue
+      const ma = this.moodAlpha(d)
+      // off: not drawn (an eye's whites left out of the stencil this frame, so its iris is not drawn in another's)
+      if (ma <= 0.01) { L.stencilRef = 0; continue }
+      // the bangs' shadow: softly multiplied onto the face silhouette right behind the bangs
+      if (L === this.bangs && shadowOn && faceStencil) {
+        const fh = Math.max(40, A.face[3] - A.face[1])
+        const angX = P.angleX / 30, angY = P.angleY / 30
+        const dh = this.hairField
+        const flAvg = dh ? 0.5 * (dh.frontL[0].x + dh.frontL[1].x + dh.frontR[0].x + dh.frontR[1].x) : 0
+        const bangX = (this.chains.front[0].x + this.chains.front[1].x + flAvg) * 0.5
+        const sdx = (-angX * 0.032 * fh + bangX * 0.36) * bs
+        const sdy = (0.025 * fh + angY * 0.020 * fh) * bs
+        if (!this.shadowVerts || this.shadowVerts.length < L.out.length) this.shadowVerts = new Float32Array(L.out.length)
+        const sv = this.shadowVerts.subarray(0, L.out.length)
+        gl.enable(gl.STENCIL_TEST)
+        gl.stencilFunc(gl.EQUAL, 251, 0xff)
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+        gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE)
+        gl.uniform1i(this.uMode, 3)
+        for (const [kOff, aTap] of [[0.48, 0.088 * bs], [1.0, 0.062 * bs]] as const) {
+          const oxS = sdx * kOff, oyS = sdy * kOff
+          for (let i = 0; i < L.out.length; i += 2) { sv[i] = L.out[i] + oxS; sv[i + 1] = L.out[i + 1] + oyS }
+          this.drawLayer(L, L.tex, Math.min(0.18, aTap), sv)
+        }
+        gl.uniform1i(this.uMode, 0)
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+        gl.disable(gl.STENCIL_TEST)
+      }
       // a mask the player asks for (role hole: where the face hides the back hair; edge / edge_wide: where a drawn view's
       // face layer was cut straight under its hair), moved like any layer, never drawn otherwise
       if ((role === 'hole' || role === 'edge' || role === 'edge_wide') && !this.masks) continue
       if (role === 'mouth' && L.frames.length >= 3) {
-        if (li < lastExpr) deferred = L
-        else drawMouth(L)
+        if (li < lastExpr) deferred = [L, ma]
+        else drawMouth(L, ma)
         continue
       }
       if (role === 'expr') {
         const a = exprShown(d)
         // while talking, the patch without its own mouth: the face's neutral skin under the talking mouth, never the
         // expression's grin round it. Builds before it keep the whole patch, with the mouth drawn over it
-        if (a > 0.01) this.drawLayer(L, this.talkLeft > 0 && L.talk ? L.talk : L.tex, a)
+        if (a > 0.01) this.drawLayer(L, this.talkLeft > 0 && L.talk ? L.talk : L.tex, a * ma)
         continue
       }
       if (role === 'expr_brows') {
         // that expression's own brow zone, over the bangs like the neutral brows it replaces: the brows layer also
         // carries the strand outlines crossing a brow, and with it faded out each crossing showed as a soft blob
         const a = exprShown(d)
-        if (a > 0.01) this.drawLayer(L, L.tex, a)
+        if (a > 0.01) this.drawLayer(L, L.tex, a * ma)
         continue
       }
       if (d.id === 'brows') {
-        // an expression patch that redrew the brows (the build marks it) shows its own: a frown and the neutral brows
-        // were both drawn, two pairs of brows on angry / shy. The neutral layer fades out with that expression
+        // an expression patch that redrew the brows (or carries its own brow_tex) shows its own: a frown and the neutral
+        // brows were both drawn, two pairs of brows on angry / shy. The neutral layer fades out with that expression, and
+        // browStyle.over_bangs_alpha optionally softens neutral brows drawn over the bangs without dimming expr_brows/brow_tex
         let fade = 0
         for (const E of this.layers) {
-          if (E.def.role === 'expr' && E.def.brows === 'redrawn' && !this.hidden.has(E.def.id)) fade = Math.max(fade, exprShown(E.def))
+          if (E.def.role === 'expr' && (E.def.brows === 'redrawn' || !!E.browTex) && !this.hidden.has(E.def.id)) fade = Math.max(fade, exprShown(E.def))
         }
-        if (fade < 0.99) this.drawLayer(L, L.tex, 1 - fade)
+        const a = (1 - fade) * (this._browStyle?.over_bangs_alpha ?? 1)
+        if (a > 0.01) this.drawLayer(L, L.tex, a * ma)
         continue
       }
       if (role.startsWith('lid_')) {
         // closed lashes only appear in the last part of the blink
         const open = role === 'lid_L' ? P.eyeLOpen : P.eyeROpen
         const a = 1 - smooth(0.05, 0.35, open)
-        if (a > 0.01) this.drawLayer(L, L.tex, a)
+        if (a > 0.01) this.drawLayer(L, L.tex, a * ma)
         continue
       }
       if (role.startsWith('eye_')) {
         const open = role === 'eye_L' ? P.eyeLOpen : P.eyeROpen
-        this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover)) // squash, don't fade: fading ghosts the lashes
+        this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover) * ma) // squash, don't fade: fading ghosts the lashes
         L.stencilRef = 0
         if (L.mask && L.maskCh < 0) {  // its iris at rest (or softIris off): the stencil, as built
           // write the (squashed) sclera into the stencil so the iris stays inside the whites
@@ -2437,33 +2389,98 @@ export class Puppet {
       }
       if (role === 'blush') {
         let a = 0
-        for (const [k, v] of Object.entries(d.blush || {})) a += v * this.exprValue(k)
-        if (a > 0.01) this.drawLayer(L, L.tex, Math.min(1, a))
+        for (const [k, v] of Object.entries(d.blush || {})) a += v * this.exprOf(k)
+        if (a > 0.01) this.drawLayer(L, L.tex, Math.min(1, a) * ma)
         continue
       }
       if (role.startsWith('iris_') || role.startsWith('shine_')) {
         const parent = d.clip ? this.byId.get(d.clip) : undefined
         const open = role.endsWith('_L') ? P.eyeLOpen : P.eyeROpen
+        const alpha = eyeFade(open, this.blinkHandover) * ma
         if (parent && parent.maskCh >= 0) {  // off its patch: times the whites drawn for it this frame (drawMasks)
           const c = parent.maskCh
           gl.uniform1i(this.uMode, 2)
           gl.uniform4f(this.uMaskSel, +(c === 0), +(c === 1), +(c === 2), +(c === 3))
           gl.uniform1f(this.uSoft, L.soft)
-          this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover))
+          this.drawLayer(L, L.tex, alpha)
           gl.uniform1i(this.uMode, 0)
         } else if (parent && parent.stencilRef) {
           gl.enable(gl.STENCIL_TEST)
           gl.stencilFunc(gl.EQUAL, parent.stencilRef, 0xff)
           gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
-          this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover))
+          this.drawLayer(L, L.tex, alpha)
           gl.disable(gl.STENCIL_TEST)
+        }
+        // the upper lid's eye-socket shadow (after the iris, before shine_* so the highlights stay bright)
+        if (glossOn && role.startsWith('iris_') && parent && parent.mask && open > 0.12) {
+          let yMin = Infinity, yMax = -Infinity
+          for (let i = 1; i < parent.out.length; i += 2) {
+            const yv = parent.out[i]
+            if (yv < yMin) yMin = yv
+            if (yv > yMax) yMax = yv
+          }
+          if (yMax > yMin + 4) {
+            gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE)
+            gl.uniform1i(this.uMode, 6)
+            gl.uniform4f(this.uLight, 0, yMin, 0, yMax - yMin)
+            this.drawLayer(parent, parent.mask, Math.min(0.065, 0.045 * eyeFade(open, this.blinkHandover) * gs))
+            gl.uniform1i(this.uMode, 0)
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+          }
         }
         continue
       }
-      const ma = d.show || d.hide ? this.moodAlpha(d) : 1
-      if (ma > 0.01) this.drawLayer(L, L.tex, ma)
+      this.drawLayer(L, L.tex, ma)
+      if (d.group === 'body' && glossOn && Math.abs(this.body.yaw) > 0.5) {
+        // Subtle 2.5D far-side torso & skirt turn shading (strictly 0 at rest yaw === 0, zero alpha leak on OBS!)
+        const bodyTurn = Math.min(1, Math.abs(this.body.yaw) / 22)
+        const bodySpan = Math.max(120, (A.face[2] - A.face[0]) * (this.fb ? 1.75 : 1.45))
+        const bodyCy = this.fb ? (A.neck_y + (A.body?.hem_y ?? this.fb.hy)) * 0.52 : (A.neck_y + A.bottom_y) * 0.5
+        gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE)
+        gl.uniform1i(this.uMode, 5)
+        gl.uniform4f(this.uLight, headCtrX, bodyCy, bodySpan, this.body.yaw < 0 ? -1 : 1)
+        this.drawLayer(L, L.tex, Math.min(0.095, 0.068 * bodyTurn * gs) * ma)
+        gl.uniform1i(this.uMode, 0)
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      }
+      if (d.id === 'face') {
+        // shading on the far cheek of a turned face (none when angleX is 0)
+        if (glossOn && Math.abs(P.angleX) > 0.5) {
+          const turnFrac = Math.min(1, Math.abs(P.angleX) / 30)
+          gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE)
+          gl.uniform1i(this.uMode, 5)
+          gl.uniform4f(this.uLight, headCtrX, headCtrY, hd.rx, P.angleX < 0 ? -1 : 1)
+          this.drawLayer(L, L.tex, Math.min(0.10, 0.072 * turnFrac * gs) * ma)
+          gl.uniform1i(this.uMode, 0)
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+        }
+        if (shadowOn) {
+          gl.enable(gl.STENCIL_TEST)
+          gl.stencilFunc(gl.ALWAYS, 251, 0xff)
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+          gl.colorMask(false, false, false, false)
+          this.drawLayer(L, L.tex, 1, undefined, 0.45)
+          gl.colorMask(true, true, true, true)
+          gl.disable(gl.STENCIL_TEST)
+          faceStencil = true
+        }
+      }
+      // the hair's ring of light, gliding across the bangs as the head turns and nods
+      if (L === this.bangs && glossOn) {
+        const angX = P.angleX / 30, angY = P.angleY / 30
+        const dh = this.hairField
+        const flAvg = dh ? 0.5 * (dh.frontL[0].x + dh.frontR[0].x) : 0
+        const gx = headCtrX + angX * 0.34 * hd.rx + (this.chains.front[0].x + flAvg) * 0.40
+        const gy = headCtrY - 0.47 * hd.ry - angY * 0.22 * hd.ry
+        gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE, gl.ZERO, gl.ONE)
+        gl.uniform1i(this.uMode, 4)
+        gl.uniform4f(this.uLight, gx, gy, hd.rx * 1.00, hd.ry * 0.76)
+        this.drawLayer(L, L.tex, Math.min(0.21, 0.155 * gs) * ma)
+        gl.uniform1i(this.uMode, 0)
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      }
     }
-    if (deferred) drawMouth(deferred)
+    if (deferred) drawMouth(...deferred)
     if (!newBrows) drawNewBrows()
     gl.bindVertexArray(null)
   }
@@ -2472,20 +2489,37 @@ export class Puppet {
   anchor(name: AnchorName): AttachmentAnchor | null {
     if (!this.model || this.anchorModel !== this.model) return null
     const A = this.model.anchors, P = this.params, h = A.head
-    const x = name === 'head' ? h.cx : A.chest?.cx ?? h.cx
-    const y = name === 'head' ? h.cy : A.chest?.cy ?? (A.neck_y + (this.fb ? this.fb.hy : A.bottom_y)) / 2
-    const radius = name === 'head' ? h.rx : h.rx * 1.5
+    const isBody = name === 'body'
     const neck: [number, number] = [0, 0]
-    if (name === 'head') this.bodyOffset(h.cx, A.neck_y, P, neck)
-    const point = (x: number): [number, number] => {
+    if (!isBody) this.bodyOffset(h.cx, A.neck_y, P, neck)
+    const point = (px: number, py: number): [number, number] => {
       const out: [number, number] = [0, 0]
-      if (name === 'head') { this.headXform(x, y, 0, P, out); out[0] += neck[0]; out[1] += neck[1] }
-      else { this.bodyOffset(x, y, P, out); out[0] += x; out[1] += y }
+      if (!isBody) { this.headXform(px, py, 0, P, out); out[0] += neck[0]; out[1] += neck[1] }
+      else { this.bodyOffset(px, py, P, out); out[0] += px; out[1] += py }
       const [sx, sy, ox, oy] = this.lastView
       return [(out[0] * sx + ox + 1) / 2, (out[1] * sy + oy + 1) / 2]
     }
     const [, , , , w, height] = this.lastView
-    return projectedAnchor(point(x), point(x + radius), height / w)
+    if (name === 'eyes') {
+      const eyes = A.eyes
+      if (!eyes?.length) return null
+      if (eyes.length >= 2) {
+        const sorted = eyes.slice(0, 2).sort((a, b) => (a[0] + a[2]) - (b[0] + b[2]))
+        const lx = (sorted[0][0] + sorted[0][2]) / 2, ly = (sorted[0][1] + sorted[0][3]) / 2
+        const rx = (sorted[1][0] + sorted[1][2]) / 2, ry = (sorted[1][1] + sorted[1][3]) / 2
+        return projectedAnchor(point((lx + rx) / 2, (ly + ry) / 2), point(rx, ry), height / w)
+      }
+      const e = eyes[0], cx = (e[0] + e[2]) / 2, cy = (e[1] + e[3]) / 2
+      return projectedAnchor(point(cx, cy), point(e[2], cy), height / w)
+    }
+    if (name === 'crown') {
+      const cy = Math.max(A.top_y, Math.min(h.cy - h.ry, A.hair_root_y))
+      return projectedAnchor(point(h.cx, cy), point(h.cx + h.rx, cy), height / w)
+    }
+    const x = name === 'head' ? h.cx : A.chest?.cx ?? h.cx
+    const y = name === 'head' ? h.cy : A.chest?.cy ?? (A.neck_y + (this.fb ? this.fb.hy : A.bottom_y)) / 2
+    const radius = name === 'head' ? h.rx : h.rx * 1.5
+    return projectedAnchor(point(x, y), point(x + radius, y), height / w)
   }
 
   /** a point on the canvas (CSS px from its top-left) in model px, as the last frame drew it */
@@ -2524,6 +2558,8 @@ export class Puppet {
     if (!K || !this.model) return
     const runs = this.chainRuns.map((C) => ({ p: C.p.slice(), q: C.q.slice(), disp: C.disp.slice(), beta: C.beta.slice(), started: C.started, moving: C.moving }))
     const chains = Object.values(this.chains).map((c) => c.map((q) => ({ ...q })))
+    const hfCopy = cloneHairField(this.hairField)
+    const jellyCopy = { L: { ...this.jelly.L }, R: { ...this.jelly.R } }
     const keep = { lastHead: { ...this.lastHead }, drive: { ...this.drive }, body: { ...this.body }, bust: { ...this.bust }, fbm: { ...this.fbm },
       sway: { ...this.sway }, crouch: this.crouch, dip: this.dip, kfOff: this.kfOff, react: this.reactFaces }
     const soft = this.soft  // the soft parts go on as they are: the keyforms are measured without them
@@ -2534,6 +2570,8 @@ export class Puppet {
     this.prepareKeyforms(K)
     this.chainRuns.forEach((C, i) => { const r = runs[i]; C.p.set(r.p); C.q.set(r.q); C.disp.set(r.disp); C.beta.set(r.beta); C.started = r.started; C.moving = r.moving })
     Object.values(this.chains).forEach((c, i) => c.forEach((q, j) => Object.assign(q, chains[i][j])))
+    this.hairField = hfCopy
+    this.jelly = jellyCopy
     Object.assign(this, { lastHead: keep.lastHead, drive: keep.drive, body: keep.body, bust: keep.bust, fbm: keep.fbm, sway: keep.sway, crouch: keep.crouch, dip: keep.dip })
     this.kfOff = keep.kfOff; this.reactFaces = keep.react
     this.soft = soft
@@ -2543,7 +2581,9 @@ export class Puppet {
   /** springs back to rest (eval / screenshots must not inherit wind sway) */
   resetPhysics() {
     for (const C of this.chainRuns) { C.p.set(C.R); C.q.set(C.R); C.disp.fill(0); C.beta.fill(0); C.started = false; C.moving = false }
-    for (const c of Object.values(this.chains)) for (const q of c) Object.assign(q, spring())
+    for (const c of Object.values(this.chains)) for (const q of c) Object.assign(q, makeSpring2())
+    this.hairField = createHairField()
+    this.jelly = { L: createEyeJelly(), R: createEyeJelly() }
     this.lastHead = { x: 0, y: 0, roll: 0 }
     this.drive.started = false
     this.sway = swayState()
@@ -2553,6 +2593,7 @@ export class Puppet {
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
     this.reactFaces = []; this.pressN = 0
+    this.lashSpring.reset(this.params.eyeLOpen, this.params.eyeROpen)
   }
 
   snapshot(): string { return this.canvas.toDataURL('image/png') }
@@ -2646,22 +2687,6 @@ function restOn(m: MeshView, X: number, Y: number): [number, number] | null {
   return null
 }
 
-/** a keyforms.json the runtime can read safely (an untrusted file: a field of the wrong size would be read past its
- *  end): version 1, its grid in range, at most 32 keys, every field and mask exactly the grid's size in base64 */
-export function keyformsFit(K: KeyformFile): boolean {
-  const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi
-  const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0
-  if (K?.version !== 1 || !int(K.cols, 2, 4096) || !int(K.rows, 2, 4096) || K.cols * K.rows > 2 ** 22) return false
-  if (![K.cell, K.units, K.turn, K.nod].every(pos) || !Array.isArray(K.keys) || K.keys.length > 32) return false
-  const b64 = (bytes: number) => Math.ceil(bytes / 3) * 4, field = b64(K.cols * K.rows * 4), mask = b64(K.cols * K.rows)
-  for (const k of K.keys) {
-    if (!k || !['angleX', 'angleY', 'diag'].includes(k.param) || !Number.isFinite(k.value) || (k.param !== 'diag' && !k.value)) return false
-    if (!k.fields || typeof k.fields !== 'object' || Object.values(k.fields).some((v) => typeof v !== 'string' || v.length !== field)) return false
-    if (k.same !== undefined && !(Array.isArray(k.same) && k.same.every((g) => typeof g === 'string'))) return false
-  }
-  return Object.values(K.mask || {}).every((v) => typeof v === 'string' && v.length === mask)
-}
-
 /** a chain from its definition, at rest */
 function chainRun(def: ChainDef): ChainRun {
   const m = def.points.length, R = new Float32Array(def.points.flat())
@@ -2680,306 +2705,4 @@ function twinkle(t: number) {
   const k = Math.floor(t / 5.3), u = t - k * 5.3 - ((k * 7919) % 13) / 13 * 3.5
   const spark = u > 0 && u < 0.35 ? Math.sin((u / 0.35) * Math.PI) : 0
   return 1 + 0.03 * Math.sin(t * 2.1) + 0.12 * spark
-}
-
-/** where load() finds a model: its model.json, the folder its images are read from, and the query every file carries
- *  (a token, where there is no login) */
-function locate(baseUrl: string) {
-  const [path, query = ''] = baseUrl.split('?')
-  const file = path.endsWith('.json') ? path : (path.endsWith('/') ? path : path + '/') + 'model.json'
-  return { file, base: file.slice(0, file.lastIndexOf('/') + 1), query }
-}
-
-/** textures.bin of the model at baseUrl at its images' version (tex), as load() asks for it: a page that knows the
- *  version beforehand can start fetching it before the player loads */
-export function packUrl(baseUrl: string, tag: string) {
-  const { base, query } = locate(baseUrl)
-  return base + 'textures.bin' + `?v=${tag}${query ? `&${query}` : ''}`
-}
-
-/** textures.bin: the header's length (4 bytes, little-endian), the header (JSON {path: [offset,
- *  length]}, and tex: the images' version), the files. null when it is not there or unreadable: the files are then
- *  fetched one by one */
-async function loadPack(url: string, signal?: AbortSignal): Promise<Map<string, Blob> | null> {
-  try {
-    const r = await fetch(url, { signal })
-    if (!r.ok) return null
-    const buf = await r.arrayBuffer()
-    const n = new DataView(buf).getUint32(0, true)
-    const head: Record<string, [number, number] | string> = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)))
-    return new Map(Object.entries(head).filter((e): e is [string, [number, number]] => Array.isArray(e[1])).map(([k, [o, len]]) =>
-      [k, new Blob([new Uint8Array(buf, 4 + n + o, len)], { type: k.endsWith('.png') ? 'image/png' : 'image/webp' })]))
-  } catch (e) {
-    if (signal?.aborted) throw e
-    return null
-  }
-}
-
-/** an image from the pack (or a file the user picked), decoded like any other (the same Image path, so the textures come
- *  out the same) */
-export function loadBlob(b: Blob): Promise<HTMLImageElement> {
-  const u = URL.createObjectURL(b)
-  return loadImage(u).finally(() => URL.revokeObjectURL(u))
-}
-
-/** an image that can be called off: fetched, then decoded like any other */
-async function fetchImage(src: string, signal: AbortSignal): Promise<HTMLImageElement> {
-  let b: Blob
-  try {
-    const r = await fetch(src, { signal })
-    if (!r.ok) throw new Error()
-    b = await r.blob()
-  } catch (e) {
-    if (signal.aborted) throw e
-    throw new Error('image ' + src)
-  }
-  return loadBlob(b)
-}
-
-export function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((res, rej) => {
-    const i = new Image(); i.crossOrigin = 'anonymous'
-    i.onload = () => res(i); i.onerror = () => rej(new Error('image ' + src)); i.src = src
-  })
-}
-
-/** per vertex of a layer (`img` at box L), how much of what it draws within one lattice cell of the vertex lies over
- *  `under` (another layer's image at its box U): under's alpha, weighted by the layer's own; under's plain mean near a
- *  vertex where the layer draws nothing */
-/** a keyform field at (x, y), model px: bilinear between the grid points */
-function sampleField(f: Int16Array, K: KeyformFile, x: number, y: number): [number, number] {
-  const gx = Math.min(K.cols - 1.001, Math.max(0, x / K.cell)), gy = Math.min(K.rows - 1.001, Math.max(0, y / K.cell))
-  const c = Math.floor(gx), r = Math.floor(gy), tx = gx - c, ty = gy - r
-  const at = (cc: number, rr: number, k: number) => f[2 * (rr * K.cols + cc) + k]
-  const v = (k: number) => (at(c, r, k) * (1 - tx) + at(c + 1, r, k) * tx) * (1 - ty) + (at(c, r + 1, k) * (1 - tx) + at(c + 1, r + 1, k) * tx) * ty
-  return [v(0) * K.units, v(1) * K.units]
-}
-
-/** a keyform mask (0-1) at (x, y), model px: bilinear between the grid points */
-function sampleMask(m: Uint8Array, K: KeyformFile, x: number, y: number): number {
-  const gx = Math.min(K.cols - 1.001, Math.max(0, x / K.cell)), gy = Math.min(K.rows - 1.001, Math.max(0, y / K.cell))
-  const c = Math.floor(gx), r = Math.floor(gy), tx = gx - c, ty = gy - r
-  const at = (cc: number, rr: number) => m[rr * K.cols + cc]
-  return ((at(c, r) * (1 - tx) + at(c + 1, r) * tx) * (1 - ty) + (at(c, r + 1) * (1 - tx) + at(c + 1, r + 1) * tx) * ty) / 255
-}
-
-/** the body's coverage field (coverField) from its texture's alpha; from its box when the page may not read the texture (another
- *  site's, without CORS: getImageData throws on a tainted canvas) */
-function bodyCoverOf(img: HTMLImageElement, L: LayerDef, canvas: [number, number], fw: number): Field {
-  try {
-    return coverField(L, canvas, fw, (w, h, g) => {
-      const c = document.createElement('canvas'); c.width = w; c.height = h
-      const x2 = c.getContext('2d', { willReadFrequently: true })!
-      x2.drawImage(img, L.x / g, L.y / g, L.w / g, L.h / g)
-      const d = x2.getImageData(0, 0, w, h).data, a = new Float32Array(w * h)
-      for (let i = 0; i < a.length; i++) a[i] = d[4 * i + 3] / 255
-      return a
-    })
-  } catch {
-    return coverField(L, canvas, fw)
-  }
-}
-
-/** Puppet.hairHang: the hair layers' cells (alphaGrid's, as their meshes have them) joined on the lattice, and which hang from the head.
- *  None (all of the hair swings) where a texture cannot be read */
-function hairHangOf(model: ModelDef, imgs: LayerImages[], fw: number): Hang | undefined {
-  const cell = latticeOf(model)
-  const hair = model.layers.map((L, i) => ({ L, i })).filter(({ L, i }) => L.group.startsWith('hair') && !L.rigid && imgs[i]?.main)
-  if (!hair.length) return undefined
-  const box = hair.map(({ L }) => [Math.floor(L.x / cell), Math.floor(L.y / cell), Math.ceil((L.x + L.w) / cell), Math.ceil((L.y + L.h) / cell)])
-  const ox = Math.min(...box.map((b) => b[0])), oy = Math.min(...box.map((b) => b[1]))
-  const w = Math.max(...box.map((b) => b[2])) - ox, h = Math.max(...box.map((b) => b[3])) - oy
-  const cells = new Uint8Array(w * h)
-  try {
-    hair.forEach(({ L, i }, k) => {
-      const [gx0, gy0, gx1, gy1] = box[k], cols = gx1 - gx0, rows = gy1 - gy0
-      const occ = alphaGrid([imgs[i].main, ...imgs[i].frames], cols, rows, (L.x - gx0 * cell) / cell, (L.y - gy0 * cell) / cell, L.w / cell, L.h / cell)
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (occ[r * cols + c]) cells[(gy0 - oy + r) * w + gx0 - ox + c] = 1
-    })
-  } catch {
-    return undefined
-  }
-  // the face no wider than the canvas, the bridge no more than 64 cells: an untrusted model's numbers set them
-  const face = Math.min(Math.max(0, fw), model.canvas[0])
-  const r = hangingCells(cells, w, h, Math.floor(model.anchors.neck_y / cell) - oy, Math.min(64, Math.max(1, Math.round((SWAY.bridge * face) / cell))))
-  return { ox, oy, w, h, r }
-}
-
-function coverAt(img: HTMLImageElement, L: LayerDef, under: HTMLImageElement, U: LayerDef, pts: Float32Array, cell: number) {
-  const c = document.createElement('canvas'); c.width = L.w; c.height = L.h
-  const g = c.getContext('2d', { willReadFrequently: true })!
-  g.drawImage(img, 0, 0, L.w, L.h)
-  const a = g.getImageData(0, 0, L.w, L.h).data
-  g.clearRect(0, 0, L.w, L.h)
-  g.drawImage(under, U.x - L.x, U.y - L.y, U.w, U.h)
-  const b = g.getImageData(0, 0, L.w, L.h).data
-  const out = new Float32Array(pts.length / 2)
-  for (let i = 0; i < out.length; i++) {
-    const cx = pts[2 * i] - L.x, cy = pts[2 * i + 1] - L.y
-    let sa = 0, sab = 0, sb = 0, k = 0
-    for (let y = Math.max(0, Math.round(cy - cell)); y < Math.min(L.h, Math.round(cy + cell)); y++) {
-      for (let x = Math.max(0, Math.round(cx - cell)); x < Math.min(L.w, Math.round(cx + cell)); x++) {
-        const j = 4 * (y * L.w + x) + 3, wa = a[j] / 255, wb = b[j] / 255
-        sa += wa; sab += wa * wb; sb += wb; k++
-      }
-    }
-    out[i] = sa > 1 ? sab / sa : k ? sb / k : 0
-  }
-  return out
-}
-
-/** lidCurve's models: front-view anime and painterly characters, whose closed eye is a drawn row of lashes. Not chibi or
- *  mascot (the closed eye is an arc or a bead: the fitted line came out tilted and the eye closed into a lemon or a half
- *  moon), not glasses (the frame may sit in the lid layer), not turned builds: those were not checked */
-export function lidCurveFits(m: ModelDef): boolean {
-  const p = m.profile, i = p?.class?.input
-  return !!p && (p.id === 'anime_half' || p.id === 'painterly') && i?.facing === 'front' && i.glasses !== true
-    && !m.layers.some((L) => L.id === 'glasses')
-}
-
-/** the closed lash a lid layer draws, as model y by model x (lidCurve): in each column the darkest opaque pixel, if it is
- *  dark enough to be lash, then one smooth arc through them (a parabola fitted twice, the second time without the
- *  columns far off the first: lash tips, the tail at the outer corner, a strand crossing). Column by column the line
- *  jumps between the top and the bottom of a thick lash and the squashed lash came out as a zigzag. Beyond the lash the
- *  ends hold. null when fewer than a fifth of the columns have lash. The idea comes from Mesh Avatar Studio's eyelid line;
- *  the code is ours */
-/** an iris's room toward the nose (sign: the side it is on), from its texture and its eye's whites mask: at the iris's
- *  widest visible rows (alpha 200 inside the whites), how far the whites go on past its inner edge (median) and its
- *  width there; null when no iris shows in the whites */
-function nasalRoom(iris: HTMLImageElement, I: LayerDef, mask: HTMLImageElement, E: LayerDef, sign: number): Nasal | null {
-  const read = (img: HTMLImageElement) => {
-    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height
-    const c = document.createElement('canvas'); c.width = w; c.height = h
-    const g = c.getContext('2d', { willReadFrequently: true })!
-    g.drawImage(img, 0, 0)
-    return { w, h, d: g.getImageData(0, 0, w, h).data }
-  }
-  const a = read(iris), m = read(mask)
-  const ux = I.w / a.w, uy = I.h / a.h
-  const white = (x: number, y: number) => {  // as the stencil tests it: mask alpha 0.5
-    const u = Math.floor(((x - E.x) / E.w) * m.w), v = Math.floor(((y - E.y) / E.h) * m.h)
-    return u >= 0 && v >= 0 && u < m.w && v < m.h && m.d[4 * (v * m.w + u) + 3] >= 128
-  }
-  const rows: [number, number, number, number][] = []  // y, visible texels, the centres nearest and farthest from the nose
-  for (let v = 0; v < a.h; v++) {
-    const y = I.y + (v + 0.5) * uy
-    let n = 0, lo = Infinity, hi = -Infinity
-    for (let u = 0; u < a.w; u++) {
-      const x = I.x + (u + 0.5) * ux
-      if (a.d[4 * (v * a.w + u) + 3] < 200 || !white(x, y)) continue
-      n++; lo = Math.min(lo, x); hi = Math.max(hi, x)
-    }
-    if (n) rows.push([y, n, sign > 0 ? hi : lo, sign > 0 ? lo : hi])
-  }
-  if (!rows.length) return null
-  const top = Math.max(...rows.map((r) => r[1]))
-  const room: number[] = [], inner: number[] = [], width: number[] = []
-  for (const [y, n, near, far] of rows) {
-    if (n < 0.9 * top) continue
-    let k = 0
-    while (white(near + sign * (k + 1) * ux, y)) k++
-    room.push(k * ux); inner.push(near + sign * ux / 2); width.push(Math.abs(near - far) + ux)
-  }
-  const med = (v: number[]) => v.sort((p, q) => p - q)[v.length >> 1]
-  return { room: med(room), sign, inner: med(inner), w: med(width) }
-}
-
-function closedLashLine(img: HTMLImageElement, L: LayerDef): ((x: number) => number) | null {
-  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height
-  const c = document.createElement('canvas'); c.width = w; c.height = h
-  const g = c.getContext('2d', { willReadFrequently: true })!
-  g.drawImage(img, 0, 0)
-  const d = g.getImageData(0, 0, w, h).data
-  const ys: number[] = new Array(w).fill(NaN)
-  for (let x = 0; x < w; x++) {
-    let best = 255, by = -1
-    for (let y = 0; y < h; y++) {
-      const k = 4 * (y * w + x)
-      if (d[k + 3] < 200) continue
-      const l = 0.3 * d[k] + 0.59 * d[k + 1] + 0.11 * d[k + 2]
-      if (l < best) { best = l; by = y }
-    }
-    if (by >= 0 && best < 110) ys[x] = by
-  }
-  const found = ys.filter((v) => !Number.isNaN(v)).length
-  if (found < 0.2 * w) return null
-  const pts: [number, number][] = []
-  ys.forEach((v, x) => { if (!Number.isNaN(v)) pts.push([L.x + (x + 0.5) * (L.w / w), L.y + (v + 0.5) * (L.h / h)]) })
-  const fit = (P: [number, number][]) => {  // least squares y = a + b u + c u², u centred and scaled for conditioning
-    const m = P.reduce((s, p) => s + p[0], 0) / P.length, sc = Math.max(1, (P[P.length - 1][0] - P[0][0]) / 2)
-    const S = new Array(5).fill(0), T = [0, 0, 0]
-    for (const [x, y] of P) { const u = (x - m) / sc; let q = 1; for (let k = 0; k < 5; k++) { S[k] += q; if (k < 3) T[k] += q * y; q *= u } }
-    const M = [[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]]
-    const det = (A: number[][]) => A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0])
-    const D = det(M)
-    if (!(Math.abs(D) > 1e-9)) return null  // too few distinct columns for a curve
-    const co = [0, 1, 2].map((j) => det(M.map((r, i) => r.map((v, k) => (k === j ? T[i] : v)))) / D)
-    if (!co.every(Number.isFinite)) return null
-    return (x: number) => { const u = (x - m) / sc; return co[0] + co[1] * u + co[2] * u * u }
-  }
-  let f = fit(pts)
-  if (!f) return null
-  const res = pts.map(([x, y]) => Math.abs(y - f!(x))).sort((a, b) => a - b)
-  const tol = Math.max(1.5, 2.5 * res[res.length >> 1])
-  let used = pts
-  const kept = pts.filter(([x, y]) => Math.abs(y - f!(x)) <= tol)
-  const refit = kept.length >= 0.6 * pts.length ? fit(kept) : null
-  if (refit) { f = refit; used = kept }
-  const x0 = used[0][0], x1 = used[used.length - 1][0], line = f
-  return (x: number) => line(Math.min(x1, Math.max(x0, x)))
-}
-
-function alphaGrid(imgs: HTMLImageElement[], cols: number, rows: number, ox = 0, oy = 0, w = cols, h = rows) {
-  const c = document.createElement('canvas'); c.width = cols; c.height = rows
-  const g = c.getContext('2d', { willReadFrequently: true })!
-  g.imageSmoothingEnabled = true
-  for (const img of imgs) g.drawImage(img, ox, oy, w, h)
-  const d = g.getImageData(0, 0, cols, rows).data
-  const occ = new Uint8Array(cols * rows)
-  for (let i = 0; i < cols * rows; i++) occ[i] = d[4 * i + 3] > 0 ? 1 : 0
-  const out = occ.slice()
-  for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
-    if (occ[r * cols + q]) continue
-    for (let dr = -1; dr <= 1; dr++) for (let dq = -1; dq <= 1; dq++) {
-      const rr = r + dr, qq = q + dq
-      if (rr >= 0 && rr < rows && qq >= 0 && qq < cols && occ[rr * cols + qq]) out[r * cols + q] = 1
-    }
-  }
-  return out
-}
-
-// ---------------------------------------------------------------- idle driver
-/** the classic idle: a few sines and a first-order follow. The player's own (livliv.ai's
- *  pages use a livelier one) */
-export class IdleDriver {
-  nextBlink = 2; blinkT = -1; look = { x: 0, y: 0 }
-  blinkRate = 1
-  /** how long each blink holds the eyes shut (s): BLINK_HOLD goes with Puppet.blinkHandover; 0: as before */
-  blinkHold = 0
-  nextSaccade = 1; gaze = { x: 0, y: 0 }
-  apply(P: Params, t: number, dt: number) {
-    P.breath = 0.5 + 0.5 * Math.sin(t * 2.1)
-    if (this.blinkT < 0 && t > this.nextBlink) this.blinkT = 0
-    if (this.blinkT >= 0) {
-      // fast close (75 ms), shut for blinkHold, slower open (120 ms): reads as a natural blink
-      this.blinkT += dt
-      P.eyeLOpen = P.eyeROpen = blinkOpen(this.blinkT, this.blinkHold)
-      if (blinkOver(this.blinkT, this.blinkHold)) { this.blinkT = -1; this.nextBlink = t + (1.8 + Math.random() * 3.8) / Math.max(0.2, this.blinkRate) }
-    }
-    // eyes lead the head: quick saccades toward the pointer, head follows slower
-    if (t > this.nextSaccade) {
-      this.gaze = { x: this.look.x + (Math.random() - 0.5) * 0.25, y: this.look.y * 0.8 + (Math.random() - 0.5) * 0.2 }
-      this.nextSaccade = t + 0.6 + Math.random() * 1.6
-    }
-    P.eyeBallX += (Math.max(-1, Math.min(1, this.gaze.x * 1.2)) - P.eyeBallX) * Math.min(1, dt * 18)
-    P.eyeBallY += (Math.max(-1, Math.min(1, this.gaze.y)) - P.eyeBallY) * Math.min(1, dt * 18)
-    const tx = this.look.x * 20 + Math.sin(t * 0.7) * 3.5, ty = this.look.y * 13 + Math.sin(t * 0.9) * 2
-    P.angleX += (tx - P.angleX) * Math.min(1, dt * 3)
-    P.angleY += (ty - P.angleY) * Math.min(1, dt * 3)
-    P.angleZ += (Math.sin(t * 0.5) * 3 - this.look.x * 4 - P.angleZ) * Math.min(1, dt * 2)
-    P.bodyX += (this.look.x * 4 + Math.sin(t * 0.33) * 1.5 - P.bodyX) * Math.min(1, dt * 2)
-    P.bodyZ += (Math.sin(t * 0.41 + 1) * 1.2 - P.bodyZ) * Math.min(1, dt * 2)
-    const bt = this.look.y > 0.4 ? 0.5 : 0
-    P.browLY += (bt - P.browLY) * Math.min(1, dt * 4); P.browRY = P.browLY
-  }
 }

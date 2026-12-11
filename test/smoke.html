@@ -760,39 +760,23 @@
     return { hidden, differs, errors }
   }
 
-  /** player.blinkHandover: on by default; false is the renderer's switch off and no hold in the idle motion's blinks. The
-   *  eyes nearly shut (open 0.07) draw differently with it off, open eyes the same; back on is the default's frame to the
-   *  pixel, and a load keeps the switch where it was */
-  /** @livliv-dev/player/keys on a real Player, and `hotkey` on player.expressions: the same model with its hotkeys taken
-   *  out gives entries with exactly the keys they had before (no `hotkey` at all); real key events on an element: a key
-   *  pressed again, 0, an action, a key typed into a field inside it (left alone), a repeat, and unbinding */
-  window.runKeys = async (id) => {
-    const { bindKeys } = await import('../dist/keys.js')
+  /** `hotkey` on player.expressions: the same model with its hotkeys taken out gives entries with exactly the keys they
+   *  had before (no `hotkey` at all) */
+  window.runHotkeys = async (id) => {
     const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
     const m = bare(await json(id))
     await p.load(await filesOf(id, { ...m, expressions: m.expressions.map(({ hotkey, ...e }) => e) }))
     const without = p.expressions.map((e) => Object.keys(e).join('+'))
     await p.load(await filesOf(id, m))
     const withKeys = p.expressions.map((e) => Object.keys(e).join('+'))
-    const box = document.createElement('div'), field = document.createElement('input')
-    box.append(field); document.body.append(box)
-    const press = (key, at = box, more = {}) => at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...more }))
-    const did = []
-    const act = p.act.bind(p), set = p.setExpression.bind(p)
-    p.act = (a, s) => { did.push(a); return act(a, s) }
-    p.setExpression = (x, w) => { did.push(`expr ${x}`); return set(x, w) }
-    const unbind = bindKeys(p, { target: box, actions: { q: 'nod' } })
-    press('2'); press('2'); press('4'); press('0')
-    press('3', field)                     // typed into the field: left alone
-    press('3', box, { repeat: true })     // a repeat: left alone
-    press('1', box, { ctrlKey: true })    // with Ctrl: left alone
-    press('q'); press('Q', box, { shiftKey: true })
-    unbind(); press('1')
-    const out = { without, withKeys, hotkeys: p.expressions.map((e) => e.hotkey ?? null), did }
-    p.dispose(); box.remove()
+    const out = { without, withKeys, hotkeys: p.expressions.map((e) => e.hotkey ?? null) }
+    p.dispose()
     return out
   }
 
+  /** player.blinkHandover: on by default; false is the renderer's switch off and no hold in the idle motion's blinks. The
+   *  eyes nearly shut (open 0.07) draw differently with it off, open eyes the same; back on is the default's frame to the
+   *  pixel, and a load keeps the switch where it was */
   window.runBlinkSwitch = async (id) => {
     const out = {}
     const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
@@ -815,6 +799,59 @@
     out.back = differ(onSlit, shot(0.07))
     p.dispose()
     return out
+  }
+
+  /** a model with a part to switch (model.toggles and layer.toggle; here its side hair): on a paused player it switches at
+   *  once (a draw of no time shows it), a wrong call is refused; a load that fails while it is built (the GPU out of
+   *  memory, as runKeep has it) keeps the part as it was, to the pixel, and a load again with continueMotion keeps it
+   *  switched off */
+  window.runToggleKeep = async (id, other) => {
+    const m = bare(await json(id))
+    const tg = { ...m, toggles: [{ id: 'side', default: true }], layers: m.layers.map((L) => (L.id === 'side_hair' ? { ...L, toggle: 'side' } : L)) }
+    const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+    const settle = () => { for (let i = 0; i < 30; i++) p.draw(1 / 60); p.draw(0) }
+    const out = {}
+    await p.load(await filesOf(id, tg)); settle()
+    const on = pixels()
+    p.setToggles({ side: false }); p.resize()
+    out.off = differ(on, pixels())
+    out.refused = [null, [], { side: 1 }].map((v) => { try { p.setToggles(v); return 'taken' } catch (e) { return e instanceof TypeError && e.message.startsWith('LivLiv: setToggles') } })
+    p.setToggles({ side: true }); settle()
+    out.back = differ(on, pixels())
+    const before = pixels(), gl = p.puppet.gl
+    let n = 0
+    gl.getError = function () { return n++ ? gl.OUT_OF_MEMORY : gl.NO_ERROR }
+    out.failed = await p.load(await filesOf(other, bare(await json(other)))).then(() => 'loaded', (e) => e.code)
+    delete gl.getError
+    p.draw(0)
+    out.kept = [JSON.stringify(p.toggles), differ(before, pixels())]
+    p.setToggles({ side: false }); settle()
+    const off = pixels()
+    await p.load(await filesOf(id, tg), { continueMotion: true }); p.draw(0)
+    out.carried = [JSON.stringify(p.toggles), differ(off, pixels())]
+    p.dispose()
+    return out
+  }
+
+  /** the hair's light (tuning.shading) on a see-through canvas, the head turned: it shows, and no pixel comes out with
+   *  more colour than alpha (the canvas is premultiplied: a half-covered hair tip must not glow) */
+  window.runGloss = async (id) => {
+    const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+    await p.load(`../characters/${id}/`)
+    const gl = p.puppet.gl
+    const frame = () => {
+      for (let i = 0; i < 20; i++) { Object.assign(p.params, { angleX: 18, angleY: -8 }); p.draw(1 / 60) }
+      const px = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
+      gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, px)
+      return px
+    }
+    const off = frame()
+    p.setTuning({ shading: 1.5 })
+    const on = frame()
+    let over = 0
+    for (let i = 0; i < on.length; i += 4) if (Math.max(on[i], on[i + 1], on[i + 2]) > on[i + 3] + 1) over++
+    p.dispose()
+    return { lit: differ(off, on), over }
   }
 
   /** long hair resting on the body: a still frame, then frames of the head turning and the body leaning, as the model comes
@@ -1163,6 +1200,66 @@
       every: await load({ ...m, rig: { ...m.rig, parts: [...shifts, ...ears, ...bad, ...odd.slice(0, 32 - shifts.length - ears.length - bad.length)] } }) }
   }
   const LIMITS_MASK = 16384
+
+  /** the soft parts' code, a chunk of its own, on a page of its own (smoke.mjs holds the chunk back, refuses it or lets
+   *  it through, and counts who asks for it): a player with a model without soft parts (plain), a load of one with them
+   *  left running (start), the player disposed meanwhile (dispose), and what the load came to (end): how it ended, the
+   *  model the player holds, its layers on the GPU and what of the canvas it covers */
+  let codePlayer = null, codeLoad = null
+  window.partsCode = {
+    async plain(id) {
+      codePlayer = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+      const info = await codePlayer.load(`../characters/${id}/`)
+      codePlayer.resize()
+      return info.name
+    },
+    start(source) {
+      codeLoad = codePlayer.load(source).then((info) => `loaded with ${info.parts.length} soft parts`,
+        (e) => (e?.name === 'LivLivError' ? `${e.code}: ${e.message}` : `${e?.name}: ${e?.message}`))
+      return true
+    },
+    dispose() { codePlayer.dispose(); return true },
+    async end() {
+      const said = await codeLoad
+      codePlayer.resize()
+      return { said, model: codePlayer.puppet.model?.name ?? null, layers: codePlayer.puppet.layers.length, covers: covered() }
+    },
+  }
+
+  /** the mark is drawn only inside brand.markBoxes() (a full-frame quad would blend transparent texels everywhere else):
+   *  every pixel each mark paints on a 2D canvas, at the sizes and pixel ratios a player draws at (whole and not), the
+   *  logo's eye open and shut, the text mark's text plain and tall (stacked accents, Thai tone marks, CJK, emoji), lies in
+   *  its boxes, and no two boxes meet. `share`: the most of a frame the boxes cover. `early`: a bad maxFrameRate throws
+   *  before Player starts WebGL on the canvas (the canvas still takes a 2D context after) */
+  window.runMarkBoxes = async () => {
+    const { brand } = await import('../dist/runtime.js')
+    const sizes = [[384, 512], [600, 900], [1200, 1800], [1920, 1080], [780, 1520], [1170, 2280], [300, 300], [120, 90], [64, 400], [400, 64], [16, 16]]
+    const texts = ['Example ch. gjpqy 配信中 ✦', 'A' + Array.from({ length: 23 }, (_, i) => String.fromCharCode(0x300 + i)).join(''),
+      'ก' + '\u0e49'.repeat(12) + 'ปี่', '配信中・雑談 夜更かし組', '👨‍👩‍👧‍👦🏳️‍🌈🫨✨ live']
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true })
+    const out = { cases: 0, stray: [], overlap: [], share: 0, early: false }
+    const marks = [['watermark', 0], ['watermark', 5280], ['logo', 0], ['logo', 5280], ...texts.map((t) => ['text', 0, t])]
+    for (const [w, h] of sizes) for (const px of [1, 1.5, 2, 2.625, 3]) for (const [mark, ms, text] of marks) {
+      c.width = w; c.height = h
+      g.clearRect(0, 0, w, h); g.save()
+      if (mark === 'watermark') brand.drawWatermark(g, w, h, ms, px)
+      else if (mark === 'logo') brand.drawCornerLogo(g, w, h, ms, px)
+      else brand.drawMarkText(g, w, h, text, px)
+      g.restore()
+      const boxes = brand.markBoxes(mark, w, h, px, false, text), d = g.getImageData(0, 0, w, h).data
+      const inside = (x, y) => boxes.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh)
+      let stray = 0
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] && !inside(x, y)) stray++
+      const [a, b] = boxes
+      if (stray) out.stray.push(`${mark} ${w}x${h}@${px} ${text ? texts.indexOf(text) : `eye ${ms}`}: ${stray} px`)
+      if (b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]) out.overlap.push(`${mark} ${w}x${h}@${px}`)
+      if (w >= 300 && h >= 300) out.share = Math.max(out.share, boxes.reduce((s, [, , bw, bh]) => s + bw * bh, 0) / (w * h))
+      out.cases++
+    }
+    const bad = document.createElement('canvas')
+    try { new Player(bad, { maxFrameRate: -1 }) } catch (e) { out.early = e instanceof TypeError && !!bad.getContext('2d') }
+    return out
+  }
 
   /** the advanced entry, @livliv-dev/player/runtime: the same renderer as Player's (one copy of the code), its exports, the
    *  warm-up off there and on in Player, and the inspection methods: meshes(), rgbaAt(), layersAt() against livliv.ai's own

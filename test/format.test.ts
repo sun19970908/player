@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { FEATURES, FORMAT, FORMAT_VERSION, langOf, pickLabel, readModel } from '../src/runtime/format.ts'
+import { TUNING_KEYS } from '../src/runtime/params.ts'
 
 const example = () => JSON.parse(readFileSync(new URL('./fixtures/example-k01.model.json', import.meta.url), 'utf8'))
 const v3 = () => ({
@@ -16,7 +17,7 @@ const v3 = () => ({
 test('the constants', () => {
   assert.equal(FORMAT, 'livliv-model')
   assert.equal(FORMAT_VERSION, 4)
-  assert.deepEqual(FEATURES, ['full_body'])
+  assert.deepEqual(FEATURES, ['full_body', 'toggles'])
 })
 
 test('v3 is read as it is: the same object, untouched', () => {
@@ -148,15 +149,19 @@ test('v4 fields that move', () => {
 
 test('every feel setting, in the schema under its format-4 name, comes through to the runtime', () => {
   const schema = JSON.parse(readFileSync(new URL('../schema/livliv-model-v4.json', import.meta.url), 'utf8'))
-  const listed = Object.keys(schema.$defs.tuning.properties).sort()
+  const props = schema.$defs.tuning.properties as Record<string, { minimum?: number; maximum?: number; enum?: number[] }>
   const runtime: Record<string, string> = { turn: 'turn', nod: 'nod', hair: 'hair', hair_front: 'hairFront', hair_back: 'hairBack', hair_sway: 'hairSway', hair_rest: 'hairRest', blink: 'blink',
-    expr: 'expr', mouth: 'mouth', breath: 'breath', gaze: 'gaze', fringe: 'fringe', parts: 'parts', parts_ear: 'partsEar', parts_cheek: 'partsCheek', parts_mass: 'partsMass' }
-  assert.deepEqual(listed, Object.keys(runtime).sort())
-  for (const p of Object.values(schema.$defs.tuning.properties) as { minimum: number; maximum: number }[]) assert.deepEqual([p.minimum, p.maximum], [0, 10])
+    expr: 'expr', mouth: 'mouth', breath: 'breath', gaze: 'gaze', fringe: 'fringe', parts: 'parts', parts_ear: 'partsEar', parts_cheek: 'partsCheek', parts_mass: 'partsMass',
+    lash_bounce: 'lashBounce', shading: 'shading', bangs_shadow: 'bangsShadow', relief: 'relief', full_body_wave: 'fullBodyWave', hair_wave: 'hairWave',
+    talk_coupling: 'talkCoupling', eye_jelly: 'eyeJelly', eye_shine: 'eyeShine' }
+  assert.deepEqual(Object.keys(props).sort(), Object.keys(runtime).sort())
+  assert.deepEqual(Object.values(runtime).sort(), [...TUNING_KEYS].sort())
+  // a factor from 0 to 10, but eye_shine: a switch
+  for (const [k, p] of Object.entries(props)) assert.deepEqual(k === 'eye_shine' ? p.enum : [p.minimum, p.maximum], k === 'eye_shine' ? [0, 1] : [0, 10], k)
   const src = example()
-  src.tuning = Object.fromEntries(Object.keys(runtime).map((k, i) => [k, 0.5 + i / 10]))
+  src.tuning = Object.fromEntries(Object.keys(runtime).map((k, i) => [k, k === 'eye_shine' ? 1 : 0.5 + i / 10]))
   const m = readModel(src)
-  assert.deepEqual(m.tuning, Object.fromEntries(Object.entries(runtime).map(([k, v], i) => [v, 0.5 + i / 10])))
+  assert.deepEqual(m.tuning, Object.fromEntries(Object.entries(runtime).map(([k, v], i) => [v, k === 'eye_shine' ? 1 : 0.5 + i / 10])))
 })
 
 test('labels by language', () => {

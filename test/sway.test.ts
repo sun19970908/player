@@ -3,7 +3,7 @@
 // No GPU: the parts the Puppet calls are plain functions.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { SWAY, blurField, coverField, fieldAt, hangingCells, hangsAt, stepSway, swayState, swayWeight } from '../src/runtime/puppet'
+import { SWAY, blurField, coverField, fieldAt, hangingCells, hangsAt, stepSway, swayState, swayWeight } from '../src/runtime/sway'
 
 const FW = 300
 /** the pivot's x over time: still, a quick move of 40 px eased over 0.35 s, then still again */

@@ -2,7 +2,7 @@
 // canvas after each frame: kind "livliv" is the free plan's watermark (livliv.ai's <Watermark>: a light logo over the
 // character plus one in the corner), "text" the owner's own corner mark (livliv.ai's live window), "none" nothing. In the canvas rather than an element
 // over it, so a snapshot or a recording of the canvas carries it too, and the page around it needs no changes.
-import { BRAND_MARK, drawCornerLogo, drawMarkText, drawWatermark, eyeOpen } from './runtime/brand'
+import { BRAND_MARK, drawCornerLogo, drawMarkText, drawWatermark, eyeOpen, markBoxes } from './runtime/brand'
 
 const VS = `#version 300 es
 in vec2 aPos; out vec2 vUv;
@@ -23,6 +23,9 @@ export class Mark {
   private c = document.createElement('canvas')
   /** what the texture holds now: size, text and (the logo's first i is an eye that blinks) how open the eye is */
   private drawn = ''
+  /** where in the frame the texture holds anything (markBoxes): the quad is drawn there only, the rest of it would
+   *  blend a transparent texel and change nothing */
+  private boxes: [number, number, number, number][] = []
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl
@@ -75,10 +78,12 @@ export class Mark {
       const g = c.getContext('2d')!
       g.clearRect(0, 0, w, h)
       g.save()
-      if (this.logo && this.center) drawWatermark(g, w, h, now, dpr)
-      else if (this.logo) drawCornerLogo(g, w, h, now, dpr)
+      const mark = this.logo && this.center ? 'watermark' : this.logo ? 'logo' : 'text'
+      if (mark === 'watermark') drawWatermark(g, w, h, now, dpr)
+      else if (mark === 'logo') drawCornerLogo(g, w, h, now, dpr)
       else drawMarkText(g, w, h, text, dpr)  // the owner's own mark, sized and placed as in the live window
       g.restore()
+      this.boxes = markBoxes(mark, w, h, dpr, false, text)
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c)
     }
@@ -87,7 +92,9 @@ export class Mark {
     gl.disable(gl.STENCIL_TEST)
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.bindVertexArray(this.vao)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.enable(gl.SCISSOR_TEST)
+    for (const [x, y, bw, bh] of this.boxes) { gl.scissor(x, h - y - bh, bw, bh); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) }
+    gl.disable(gl.SCISSOR_TEST)
     gl.bindVertexArray(null)
   }
 

@@ -18,13 +18,13 @@ fs.symlinkSync(root, path.join(dir, 'node_modules', name), 'dir')
 fs.writeFileSync(path.join(dir, 'use.ts'), `
 import { LivLivError, Player, VERSION, modelFiles, packageModelJson, type TouchReaction, type ActionId, type Driver, type Fit, type Frame, type Host, type LivLivErrorCode, type LoadOptions, type LoadProgress, type ModelInfo, type PlaybackPose, type Tuning, type View } from '${name}'
 import { preloadFaceModel, startFaceTracking, TrackingFilter, parameterRule, readTrackingProfile, TRACKING_PARAMETERS, type TrackingParameter, type TrackingProfile, type ParameterRule, type FaceTracking } from '${name}/tracking'
-import { createSpeech, startLipSync, type ClipHooks, type LipSync } from '${name}/voice'
+import { createSpeech, startLipSync, mouthTrack, type ClipHooks, type LipSync, type MouthTrack, type MouthTrackOptions } from '${name}/voice'
 import { BODY_LIMIT, BodyPlayer, LivLivError as FromBody, type Body } from '${name}/body'
 import { PngBody } from '${name}/png'
 import { VrmBody } from '${name}/vrm'
 import * as runtimeEntry from '${name}/runtime'
-import { bindKeys, type BindKeysOptions, type KeyAction, type KeyPlayer } from '${name}/keys'
-import { Puppet, LIMITS, V, keyformsFit, readModel, readParts, LivelyIdle, IDLE_STYLE, FaceTracker, VoiceMeter, SpeechPlayer, TalkMotion, ActionPlayer, brand, type MeshView, type LayerHit, type Fit as RuntimeFit, type EarDef, type Ear, type Part, type TouchReaction as RuntimeTouchReaction } from '${name}/runtime'
+import { Puppet, LIMITS, V, keyformsFit, readModel, readParts, LivelyIdle, IDLE_STYLE, FaceTracker, VoiceMeter, SpeechPlayer, TalkMotion, ActionPlayer, VowelCue, brand, type MeshView, type LayerHit, type Fit as RuntimeFit, type EarDef, type Ear, type Part, type TouchReaction as RuntimeTouchReaction } from '${name}/runtime'
+import { importModel, loadAny, packLivLiv, detectFormat, type ExternalFormatId, type FormatDetection, type ImportOptions, type ImportedModel, type ImportReport } from '${name}/import'
 declare const canvas: HTMLCanvasElement
 const player = new Player(canvas, { parameterProfile: {} })
 player.parameterProfile = { angleX: { input: [-20, 20], output: [-30, 30], curve: 1, smoothing: .2 } }
@@ -58,6 +58,12 @@ player.getAnchor('hand')
 player.use(driver)
 const hooks: ClipHooks = { onEnd() {}, onFail() {} }
 createSpeech(player).say(new Response(new Blob()), hooks)
+// a line's mouth ahead of time, for a video made frame by frame; the voice's balance carried by the runtime's VowelCue
+const lineOptions: MouthTrackOptions = { text: '你好', lang: 'zh-CN', cue: new VowelCue() }
+const line: Promise<MouthTrack | null> = mouthTrack(new Float32Array(2400), 24000, lineOptions)
+void line.then((t) => { if (t) { const open: number = t.open[Math.round(1.5 * t.fps)]; const vowel: Float32Array = t.vowel; void [open, vowel] } })
+// @ts-expect-error the samples are one channel of floats
+void mouthTrack(new Int16Array(2400), 24000, {})
 const pose: PlaybackPose = { ...player.getPose(), crouch: -0.02, dip: 0, talk: 0 }
 const shot: Fit = 'knee'
 player.view.fit = shot
@@ -77,17 +83,9 @@ const bodyTranslations: string[] = bodyPlayer.expressions.map((e) => e.labels.en
 void [playerLabels, playerTranslations, bodyLabels, bodyTranslations]
 // @ts-expect-error unknown expression fields stay rejected, not widened to any
 void player.expressions.map((e) => e.nope)
-// keys: a model's suggested hotkeys, and the opt-in key helper for either player
+// a model's suggested hotkeys
 const hotkeys: (string | undefined)[] = player.expressions.map((e) => e.hotkey)
-const keyOptions: BindKeysOptions = { target: canvas, expressions: true, actions: { q: 'nod', w: 'shake', e: 'tilt', r: 'hop', t: 'shy' } }
-const keyAction: KeyAction = 'nod'
-const asKeys: KeyPlayer = player
-const unbindKeys: () => void = bindKeys(player, keyOptions)
-unbindKeys()
-bindKeys(bodyPlayer, { expressions: false })()
-void [hotkeys, keyAction, asKeys]
-// @ts-expect-error a key plays an action, not 'away' (setAway)
-bindKeys(player, { actions: { q: 'away' } })
+void hotkeys
 // @ts-expect-error a VRM or PNGTuber has no suggested hotkeys
 void bodyPlayer.expressions.map((e) => e.hotkey)
 const options: LoadOptions = { signal: new AbortController().signal, poster: '/cover.webp', continueMotion: true, onProgress: (p: LoadProgress) => void (p.step === 'download' ? p.progress : 0) }
@@ -99,6 +97,11 @@ const move: ActionId = 'nod'
 player.act(move)
 player.setAway(true)
 player.maxPixelRatio = 1
+// a frame-rate limit, on every kind of player
+player.maxFrameRate = 30
+bodyPlayer.maxFrameRate = 0
+const rate: number = player.maxFrameRate
+void rate
 // the blink hand-over: a switch on Player; VRM and PNGTuber characters blink their own way
 player.blinkHandover = false
 const handover: boolean = player.blinkHandover
@@ -124,6 +127,8 @@ if (player.model?.parts?.length) player.setTuning({ parts: 0 })
 player.setTuning({ partsEar: 1, partsCheek: 0.5, partsMass: 0 })
 player.partsSeed = 3; player.partsSeed = null
 new Player(document.createElement('canvas'), { partsSeed: 11 })
+new Player(document.createElement('canvas'), { maxFrameRate: 30 })
+void new BodyPlayer(canvas, body, { maxFrameRate: 24 })
 const taken: boolean = player.touch('down', 10, 20)
 if (player.touching) player.touch('cancel', 0, 0)
 player.touchReaction = { expression: 'shy', weight: 0.8, tap: 1.2 }
@@ -194,6 +199,18 @@ player.act('nope')
 // @ts-expect-error a name is text
 const n: number = (await model).name
 void n
+// the import entry: detects, compiles, packs, and loads into Player
+const detectedFmt: Promise<FormatDetection> = detectFormat(new Map<string, Blob>())
+const importOpts: ImportOptions = { enableEffects: true, enableToggles: true }
+const imported: Promise<ImportedModel> = importModel(new Map<string, Blob>(), importOpts)
+const report: ImportReport = (await imported).report
+const packed: Promise<Blob> = packLivLiv(await imported)
+const loadedAny: Promise<{ info: ModelInfo; imported: ImportedModel; report: ImportReport }> = loadAny(player, await packed)
+const fmtId: ExternalFormatId = (await detectedFmt).format
+void [fmtId, report, packed, loadedAny]
+// @ts-expect-error format id is a finite union
+const badFmt: ExternalFormatId = 'unknown-format'
+void badFmt
 `)
 const tsc = createRequire(path.join(root, 'package.json')).resolve('typescript/bin/tsc')
 let failed = 0

@@ -34,6 +34,12 @@ export interface PlayerOptions {
   autoplay?: boolean
   /** keep drawing outside the viewport (default false), for live pose/output streams. Browser background throttling still applies */
   renderWhenHidden?: boolean
+  /** draw at most this many frames a second (default: every frame the screen shows). 30 on a 60 Hz screen draws every
+   *  other frame, about half the work; the motion keeps to the clock, only shown less often. At least 16 (less counts as
+   *  16: the idle motion moves at most 0.1 s a frame, and from 16 up no frame is ever longer, on any screen); 0 or
+   *  Infinity: no limit. A VRM character's hair (three-vrm's spring bones) swings by frames, so capped it swings
+   *  differently; a LivLiv character's keeps to the clock */
+  maxFrameRate?: number
   /** the language expression names are picked in (`expressions[].label`; a BCP 47 tag, default the browser's) */
   lang?: string
   /** LivLiv models: a seed for the soft parts' twitches and the touch reaction's draws (`expressions`), so every load
@@ -62,6 +68,8 @@ export interface PlaybackPose {
   move: { x: number; y: number; s: number }
   /** each expression's weight as shown, 0..1 */
   expr: Record<string, number>
+  /** active toggle slots as set (id -> on/off); omitted when the model declares no toggles */
+  toggles?: Record<string, boolean>
   /** the player's view (see View) */
   view: View
   /** Full-body characters only (never set for a half-body one, which ignores them). A full-body character keeps its
@@ -198,6 +206,13 @@ const FITS: readonly Fit[] = ['frame', 'whole', 'knee']
 /** the deepest a recorded pose may crouch or dip a full-body character (a share of its frame's height): live ones reach
  *  about 0.07, and a whole frame's height would fold the legs past the feet */
 const DOWN = 0.15
+/** maxFrameRate as a player keeps it (Infinity: no limit); a TypeError for anything else than a number of frames a second.
+ *  Player checks it before it takes up its canvas's WebGL
+ *  @internal */
+export function frameRateOf(v: number | null | undefined): number {
+  if (v != null && (typeof v !== 'number' || !(v >= 0))) throw new TypeError('LivLiv: maxFrameRate is a number of frames a second (0 or Infinity: no limit)')
+  return v ? Math.max(16, v) : Infinity
+}
 
 export abstract class PlayerBase<Info extends { expressions: { id: string }[] }> implements Host {
   readonly canvas: HTMLCanvasElement
@@ -211,6 +226,12 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   followPointer: 'page' | 'canvas' | false
   /** see PlayerOptions.renderWhenHidden */
   renderWhenHidden: boolean
+  /** see PlayerOptions.maxFrameRate (Infinity: no limit); it can be changed at any time */
+  get maxFrameRate(): number { return this.frameRate }
+  set maxFrameRate(v: number) {
+    this.frameRate = frameRateOf(v)
+    this.gap = this.frameRate < Infinity ? 1000 / this.frameRate : 0
+  }
   readonly view: View = { x: 0, y: 0, zoom: 1, head: false, fit: 'frame' }
   /** see PlayerOptions.lang */
   readonly lang: string
@@ -253,6 +274,11 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   private smile = 0
   private raf = 0
   private last = 0
+  private frameRate = Infinity
+  /** maxFrameRate's: ms between drawn frames (0: draw every frame), when the next is due, the screen's frame time (ms) */
+  private gap = 0
+  private due = 0
+  private tick = 1000 / 60
   private visible = true
   private io?: IntersectionObserver
   private queue: Promise<unknown> = Promise.resolve()
@@ -275,6 +301,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     this.followPointer = options.followPointer ?? 'page'
     this.lang = options.lang || uiLang()
     this.renderWhenHidden = options.renderWhenHidden ?? false
+    this.maxFrameRate = options.maxFrameRate ?? Infinity
     this.frame = {
       params: pose, dt: 0, time: 0, tracked: false, move: { x: 0, y: 0, s: 1 }, talk: 0, grounded: false,
       add(o) {
@@ -314,6 +341,12 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** the character stands on a ground line (a full-body character)
    *  @internal */
   protected get grounded(): boolean { return false }
+  /** active toggle states for PlaybackPose capture (undefined when the model has no toggles)
+   *  @internal */
+  protected get shownToggles(): Record<string, boolean> | undefined { return undefined }
+  /** restore toggle states during renderPose()
+   *  @internal */
+  protected applyToggles(_toggles: Record<string, boolean>): void {}
 
   /** this frame's move from the drivers' (frame.move), their talking bob (frame.talk) and an action's (actY): added up,
    *  as a half-body character moves. A full-body character's player turns them into a sway, a crouch and a dip
@@ -334,7 +367,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** the loaded character (null before the first load) */
   get model(): Info | null { return this.info }
 
-  /** The character's feel settings as they play now, each a factor with 1 the default (see Tuning): a Player's come from
+  /** The character's feel settings as they play now (see Tuning): a Player's come from
    *  its model's `tuning`, and each load starts again from the new character's own. A frozen copy */
   get tuning(): Readonly<Tuning> {
     const f = this.feel
@@ -345,8 +378,8 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   private feelView: { of: Tuning; view: Readonly<Tuning> } | null = null
 
   /** Changes some of the character's feel settings while it plays, without loading it again (an editor's sliders): each
-   *  a factor from 0 to 10, as in a model file (above 10 counts as 10); `undefined` or `null` puts one back to the
-   *  character's own. The next
+   *  a number from 0 up, above 10 counted as 10 (a model file's own play as written); `undefined` or `null` puts one back
+   *  to the character's own. The next
    *  frame shows them (on a paused player, call resize()). A name that is no setting, or a value that is no number from 0
    *  up, throws a TypeError and changes nothing, except a name `tuning` holds handed back with the value it has there
    *  (`setTuning({ ...player.tuning, mouth: 1.2 })` with a model that brings settings of its own): that one is left as it
@@ -500,10 +533,19 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   play() {
     if (this.raf || this.disposed) return
     this.replaying = false
-    this.last = performance.now()
+    this.last = this.due = performance.now()
+    let prev = this.last
     const loop = (now: number) => {
       this.raf = requestAnimationFrame(loop)
-      const dt = Math.min(0.05, (now - this.last) / 1000)
+      const gap = this.gap
+      if (gap) {
+        // maxFrameRate: draw the screen's frame nearest to when the next one is due (half a screen frame either way), so
+        // 30 on a 60 Hz screen draws every other frame and 24 averages 24; the frames skipped go into the next one's dt
+        this.tick += (Math.min(now - prev, 50) - this.tick) / 8; prev = now
+        if (now < this.due - this.tick / 2) return
+        this.due = now - this.due < gap ? this.due + gap : now + gap
+      }
+      const dt = Math.min(Math.max(0.05, gap / 500), (now - this.last) / 1000)
       this.last = now
       if (this.visible || this.renderWhenHidden) this.draw(dt)
     }
@@ -526,6 +568,8 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** The final pose of the last frame, copied so a recording cannot change the player. */
   getPose(): PlaybackPose {
     const pose: PlaybackPose = { params: { ...this.frame.params }, move: { ...this.frame.move }, expr: { ...this.shownExpr }, view: { ...this.view } }
+    const tg = this.shownToggles
+    if (tg && Object.keys(tg).length) pose.toggles = { ...tg }
     if (this.grounded) Object.assign(pose, this.ground)
     return pose
   }
@@ -555,6 +599,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const expr = this.shownExpr
     for (const key of Object.keys(expr)) delete expr[key]
     for (const [key, w] of Object.entries(pose.expr ?? {})) expr[key] = clamp(finite(w, 0), 0, 1)
+    if (pose.toggles && typeof pose.toggles === 'object') this.applyToggles(pose.toggles)
     this.replaying = true; this.replaySize = size ?? null
     this.renderSize = this.replaySize
     hooks.get(this)?.frame(false, 0)

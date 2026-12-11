@@ -65,11 +65,35 @@ export type Tuning = {
   /** each kind's on top of it (partsGains: times parts, at most 2): the ears' swing and twitches, the cheeks' give, the
    *  masses' sway */
   partsEar?: number; partsCheek?: number; partsMass?: number
+  /** The effects below are off unless the model (its tuning) or the page (setTuning) turns them on: unset is 0, so a
+   *  model that names none of them plays as before. 1 is the designed strength, 1.5 the most; none plays on a mascot
+   *  (profile "mascot"). */
+  /** the eyelashes' small bounce at the end of a blink, on a model with lid curves */
+  lashBounce?: number
+  /** light and shade as the head and body turn: a gloss gliding over the bangs, shade on the far cheek and the far side
+   *  of the body, and a little depth in the eye sockets */
+  shading?: number
+  /** the bangs' soft shadow on the forehead */
+  bangsShadow?: number
+  /** depth as the head turns: the face's (nose, cheeks, eye sockets, the far eye kept in shape; glasses stand off it), and
+   *  the shoulders' twist. The face's is off on a model with keyforms, which draw the turn themselves */
+  relief?: number
+  /** a full-body model's hem waves and flares (a skirt layer of its own drapes), and the waist leans into a turn */
+  fullBodyWave?: number
+  /** the hair's left and right sides move on their own, with a wave along the strands */
+  hairWave?: number
+  /** while talking and smiling, the eyes, brows and cheeks move a little with the mouth */
+  talkCoupling?: number
+  /** the eyes' give when the head moves fast */
+  eyeJelly?: number
+  /** a switch, 1 on (0 or unset off): the eye highlights (shine_* layers) follow the gaze, twinkle and stay on the iris
+   *  through a half-blink, on a model without hair chains too (one with chains has had the first two all along) */
+  eyeShine?: number
 }
 export const defaultTuning = (): Tuning => ({ turn: 1, nod: 1, hair: 1, blink: 1, expr: 1, mouth: 1, breath: 1, gaze: 1 })
 /** every feel setting's name this player knows (Tuning's keys)
  *  @internal */
-export const TUNING_KEYS: readonly (keyof Tuning)[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts', 'partsEar', 'partsCheek', 'partsMass']
+export const TUNING_KEYS: readonly (keyof Tuning)[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts', 'partsEar', 'partsCheek', 'partsMass', 'lashBounce', 'shading', 'bangsShadow', 'relief', 'fullBodyWave', 'hairWave', 'talkCoupling', 'eyeJelly', 'eyeShine']
 /** a model's own feel settings, as this player plays them: only the keys it knows and valid finite values from 0 up
  *  (unknown keys from newer formats or writer `x-*` extensions stay on the model file and do not leak into player.tuning)
  *  @internal */

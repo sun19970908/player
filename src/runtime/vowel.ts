@@ -47,24 +47,64 @@ export class VowelCue {
   reset() { this.value = 0 }
 }
 
-/** in-place radix-2 FFT of re / im (length a power of two) */
-function fft(re: Float32Array, im: Float32Array) {
-  const n = re.length
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1
-    for (; j & bit; bit >>= 1) j ^= bit
-    j ^= bit
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]] }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a)
-    for (let i = 0; i < n; i += len) {
+// In-place radix-2 FFT of re / im (length a power of two): one copy for Float32Array, one for Float64Array, the same
+// code (a function V8 sees with both kinds of array runs about 2.5 times slower). The twiddles are worked out once per
+// length, by the same steps as each block would: the same numbers as working them out in the loop.
+const plans = new Map<number, { swaps: Uint32Array; tw: Float64Array }>()
+function plan(n: number) {
+  let p = plans.get(n)
+  if (!p) {
+    const swaps: number[] = []
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1
+      for (; j & bit; bit >>= 1) j ^= bit
+      j ^= bit
+      if (i < j) swaps.push(i, j)
+    }
+    const tw = new Float64Array(2 * n)
+    for (let len = 2, o = 0; len <= n; len <<= 1) {
+      const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a)
       let cr = 1, ci = 0
-      for (let k = 0; k < len / 2; k++) {
-        const p = i + k, q = p + len / 2
+      for (let k = 0; k < len / 2; k++) { tw[o++] = cr; tw[o++] = ci; const c2 = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = c2 }
+    }
+    plans.set(n, p = { swaps: Uint32Array.from(swaps), tw })
+  }
+  return p
+}
+
+export function fft(re: Float32Array, im: Float32Array) {
+  const n = re.length, { swaps, tw } = plan(n)
+  for (let s = 0; s < swaps.length; s += 2) {
+    const i = swaps[s], j = swaps[s + 1]
+    let t = re[i]; re[i] = re[j]; re[j] = t
+    t = im[i]; im[i] = im[j]; im[j] = t
+  }
+  for (let len = 2, o = 0; len <= n; o += len, len <<= 1) {
+    const half = len >> 1
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < half; k++) {
+        const p = i + k, q = p + half, cr = tw[o + 2 * k], ci = tw[o + 2 * k + 1]
         const tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr
         re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti
-        const c2 = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = c2
+      }
+    }
+  }
+}
+
+export function fft64(re: Float64Array, im: Float64Array) {
+  const n = re.length, { swaps, tw } = plan(n)
+  for (let s = 0; s < swaps.length; s += 2) {
+    const i = swaps[s], j = swaps[s + 1]
+    let t = re[i]; re[i] = re[j]; re[j] = t
+    t = im[i]; im[i] = im[j]; im[j] = t
+  }
+  for (let len = 2, o = 0; len <= n; o += len, len <<= 1) {
+    const half = len >> 1
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < half; k++) {
+        const p = i + k, q = p + half, cr = tw[o + 2 * k], ci = tw[o + 2 * k + 1]
+        const tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr
+        re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti
       }
     }
   }

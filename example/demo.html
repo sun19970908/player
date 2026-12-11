@@ -23,7 +23,6 @@
 
 <script type="module">
   import { Player } from '../dist/index.js'
-  import { bindKeys } from '../dist/keys.js'
   import { cameraButton } from './camera.js'
   import { loadWithFallback, loading, needWebGL, sameSite, watchContext } from './loading.js'
 
@@ -34,8 +33,6 @@
   watchContext(player)
   const bar = document.getElementById('bar'), status = document.getElementById('status')
   window.player = player  // to try things in the console
-  // keys (the page uses none of these): 1–9 the model's expressions by its hotkeys, 0 none, Q W E R the moves
-  bindKeys(player, { actions: { q: 'nod', w: 'shake', e: 'tilt', r: 'hop' } })
 
   const button = (text, onClick) => {
     const b = document.createElement('button'); b.textContent = text; b.onclick = () => onClick(b); bar.append(b); return b
@@ -47,8 +44,7 @@
     const done = loading(canvas, cover, source)
     try {
       const m = await loadWithFallback(player, source, { onProgress: done.progress })
-      status.textContent = `${m.name} · ${m.format} ${m.version} · mark: ${m.watermark ?? 'none'}${m.meta?.license ? ` · ${m.meta.license.id}` : ''}` +
-        ' · keys: 1–9 expressions, 0 none, Q W E R moves'
+      status.textContent = `${m.name} · ${m.format} ${m.version} · mark: ${m.watermark ?? 'none'}${m.meta?.license ? ` · ${m.meta.license.id}` : ''}`
       controls(m)
     } catch (e) {
       if (e.name === 'AbortError') return  // another was picked meanwhile

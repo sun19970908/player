@@ -4,7 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { FORMAT_VERSION, PARAM_RANGES, VERSION, defaultParams } from '../src/index'
-import { FORMAT, LEGACY_FORMAT, Puppet, readModel, type ModelDef } from '../src/runtime/puppet'
+import { FORMAT, LEGACY_FORMAT, readModel } from '../src/runtime/format'
+import type { ModelDef } from '../src/runtime/model'
+import { Puppet } from '../src/runtime/puppet'
+import { bare } from './headless'
 
 describe('params', () => {
   it('has a range for every param, and the defaults lie in them', () => {
@@ -51,9 +54,7 @@ describe('rig', () => {
     const model = readModel(JSON.parse(readFileSync(new URL('./fixtures/example-k01.model.json', import.meta.url), 'utf8')))
     assert.ok(model.rig!.body!.bust! > 0, 'the fixture saves one')
     // the model's fields without the GPU: each layer stands in for what buildLayer makes of it
-    const p = Object.assign(Object.create(Puppet.prototype) as Puppet, {
-      procJaw: 0, lidCurve: false, chains: {}, drive: {}, pv: {}, buildLayer: (def: unknown) => ({ def, rest: new Float32Array(0) }),
-    })
+    const p = Object.assign(bare(), { procJaw: 0, lidCurve: false, buildLayer: (def: unknown) => ({ def, rest: new Float32Array(0) }) })
     const build = (p as unknown as { build: (m: ModelDef, imgs: unknown[], k: undefined, built: unknown[]) => void }).build
     build.call(p, model, model.layers.map(() => ({ main: {}, frames: [] })), undefined, [])
     assert.equal(p.rig.body.bust, model.rig!.body!.bust, 'the chest spring follows the model')

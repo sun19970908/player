@@ -4,17 +4,21 @@
 // tracking and lip sync are separate imports ('@livliv-dev/player/tracking', '@livliv-dev/player/voice'), so the core stays small.
 import type { AnchorName, AttachmentAnchor } from './anchors'
 export type { AnchorName, AttachmentAnchor } from './anchors'
-import { langOf, pickLabel, readModel, type Labels, type ModelMeta } from './runtime/format'
-import { ownTuning } from './runtime/params'
-import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet, defaultParams, loadBlob, type KeyformFile, type ModelDef, type Params, type Tuning } from './runtime/puppet'
-import { LivLivError, PlayerBase, aborted, contextGone, readBody, setFrameHooks, type LivLivErrorCode, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
+import type { BrowStyle } from './runtime/facial'
+import { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, langOf, pickLabel, readModel } from './runtime/format'
+import { loadBlob } from './runtime/load'
+import type { KeyformFile, Labels, ModelDef, ModelMeta } from './runtime/model'
+import { BLINK_HOLD, PARAM_RANGES, defaultParams, ownTuning, type Params, type Tuning } from './runtime/params'
+import { Puppet } from './runtime/puppet'
+import type { ToggleInfo } from './runtime/toggles'
+import { LivLivError, PlayerBase, aborted, contextGone, frameRateOf, readBody, setFrameHooks, type LivLivErrorCode, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
 import { packageModelJson } from './files'
 import { Mark } from './mark'
 import { claimCanvas } from './release'
 import { ZIP_LIMITS, isZip, unzip } from './zip'
 
 export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, defaultParams }
-export type { Labels, ModelDef, ModelMeta, Params, Tuning }
+export type { BrowStyle, Labels, ModelDef, ModelMeta, Params, ToggleInfo, Tuning }
 export { modelFiles, packageModelJson } from './files'
 export { LivLivError }
 export type { ParameterProfile, ParameterSample, ParameterRule } from './profile'
@@ -23,7 +27,7 @@ export type { TouchReaction } from './runtime/parts'
 import type { TouchReaction } from './runtime/parts'
 
 /** this package's version */
-export const VERSION = '0.6.2'
+export const VERSION = '0.7.2'
 
 /** where a model comes from: the URL of its model.json, of the folder holding it, or of a .livliv package (relative URLs
  *  resolve against the page); a .livliv package itself (a File or Blob: a ZIP of the folder); or its files: a FileList /
@@ -52,6 +56,9 @@ export interface ModelInfo {
    *  `tuning.parts` scales their motion, and partsEar, partsCheek, partsMass each kind's. Players up to 0.6.1 do not set
    *  it, so a page that runs on several versions can ask it before offering those settings */
   parts?: { id: string; kind: string }[]
+  /** the parts it switches on and off (its toggle slots, `toggles` in model.json), each with its label in the player's
+   *  language; none: empty. Which are on now: `player.toggles` */
+  toggles?: ToggleInfo[]
 }
 
 /** the build's smile on a model whose list was never written (packages from before 2026-10) */
@@ -75,6 +82,7 @@ export class Player extends PlayerBase<ModelInfo> {
   }
 
   constructor(canvas: HTMLCanvasElement, options: PlayerOptions = {}) {
+    frameRateOf(options.maxFrameRate)  // a bad value throws here, before the canvas's WebGL holds anything of ours
     claimCanvas(canvas)
     let puppet: Puppet
     try {
@@ -203,6 +211,7 @@ export class Player extends PlayerBase<ModelInfo> {
         return { id, label: pickLabel(all, this.lang, id), labels: all, ...(key && /^[1-9]$/.test(key) ? { hotkey: key } : {}) }
       }),
       watermark: m.watermark ?? null, meta: m.meta ?? null, parts: p.parts,
+      toggles: p.toggles.map((tg) => (tg.labels ? { ...tg, label: pickLabel(tg.labels, this.lang, tg.id) } : tg)),
     }
     // v4 says which mark it is; before it the text "LivLiv" meant the logo
     const kind = m.meta ? m.meta.watermark?.kind ?? 'none' : m.watermark === 'LivLiv' ? 'livliv' : m.watermark ? 'text' : 'none'
@@ -213,8 +222,24 @@ export class Player extends PlayerBase<ModelInfo> {
     return this.info
   }
 
-  /** The head or torso as drawn in the last frame, including view, action and body motion. */
+  /** Active toggle state map (id -> on/off; empty before load or when the model declares no toggles). */
+  get toggles(): Record<string, boolean> { return this.info && !this.disposed ? this.puppet.toggleState : {} }
+  /** Switches toggle slots on or off (`{ hat: true }`), apart from the expressions. Switching one of a group on switches
+   *  the group's others off; a slot the model does not declare is left alone. A playing player fades them in 0.18 s; a
+   *  paused one switches at once (the next draw shows it) */
+  setToggles(patch: Record<string, boolean>): void {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new TypeError('LivLiv: setToggles takes an object of toggle slots, { id: true or false }')
+    for (const [k, v] of Object.entries(patch)) if (typeof v !== 'boolean') throw new TypeError(`LivLiv: setToggles: ${k} must be true or false, not ${String(v)}`)
+    if (this.info && !this.disposed) this.puppet.setToggles(patch, !this.playing)
+  }
+
+  /** A rendered attachment point ('head', 'body', 'eyes', or 'crown') as drawn in the last frame. */
   getAnchor(name: AnchorName): AttachmentAnchor | null { return this.info && !this.disposed ? this.puppet.anchor(name) : null }
+
+  /** @internal */
+  protected get shownToggles() { return this.info && !this.disposed ? this.puppet.toggleState : undefined }
+  /** @internal */
+  protected applyToggles(patch: Record<string, boolean>) { if (this.info && !this.disposed) this.puppet.setToggles(patch, true) }
 
   /** @internal */
   protected get grounded() { return this.puppet.grounded }

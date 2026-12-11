@@ -8,7 +8,7 @@ that [livliv.ai](https://livliv.ai) exports and that LivLiv Player (`@livliv-dev
   [`schema/livliv-keyforms-v1.json`](schema/livliv-keyforms-v1.json) (`keyforms.json`). Each 4.x from 4.2 on also has
   a copy of its own that stays as it is: [`livliv-model-v4.2.json`](schema/livliv-model-v4.2.json),
   [`livliv-model-v4.3.json`](schema/livliv-model-v4.3.json).
-- The format before this one: [FORMAT-v3.md](FORMAT-v3.md). Players read it forever.
+- The format before this one: [FORMAT-v3.md](docs/FORMAT-v3.md). Players read it forever.
 - Status: 4.3.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -51,12 +51,14 @@ All coordinates are pixels of the drawing (`canvas`): origin top left, y down.
 | `version` | `4` | yes | the major version (§9) |
 | `name` | string | yes | the character's name, at most 64 characters |
 | `meta` | object | yes | §3 |
-| `requires` | string[] | | features a reader must have to draw the model right (§9): `full_body` for a full-body character (§5), else `[]` |
+| `requires` | string[] | | features a reader must have to draw the model right (§9): `full_body` for a full-body character (§5), `toggles` for one that must not be drawn without its toggles (§7), else `[]` |
 | `files` | object | | the optional files (§4) |
 | `canvas` | `[width, height]` | yes | integers, 16–8192 |
 | `profile` | object | | §5 |
 | `rig` | object | | rig settings (Appendix C); a missing one takes the player's default |
-| `tuning` | object | | the owner's feel settings, 1 = default (§5) |
+| `tuning` | object | | the owner's feel settings (§5) |
+| `brow_style` | object | | 4.3: how the neutral `brows` layer is drawn: `over_bangs_alpha`, its opacity where it crosses the bangs (0–1, 1 when missing), and `curve: [inner, mid, outer]`, a bend at its inner end, middle and outer end (−1 to 1 each, on a model with `anchors.brow_lines`) |
+| `toggles` | object[] | | 4.3: the parts the viewer switches on and off, apart from the expressions (§7) |
 | `anchors` | object | yes | where the head, face, neck, eyes … are (§5) |
 | `expressions` | array | | §6; `[]` when missing |
 | `layers` | array | yes | §7, in drawing order (bottom first) |
@@ -130,7 +132,8 @@ Paths are relative to `model.json`, use `/`, and contain no `..`, scheme or driv
 - `facing` (`front`, `three_quarter`, `side`, `back`) and `glasses`: how the face was drawn. The reference player
   only curves the closing eyelid along the drawn lash line on front-facing faces without glasses. Missing: unknown.
 
-`tuning`: the owner's feel settings, each a factor (1 = default, 0–10). A reader treats a missing one as 1.
+`tuning`: the owner's feel settings, each a number from 0 to 10. A missing one is 1, the usual motion, except the
+effects 4.3 adds (the last nine below): a missing one is 0, off, so a model that names none of them plays as before.
 
 | field | |
 |---|---|
@@ -145,6 +148,19 @@ Paths are relative to `model.json`, use `/`, and contain no `..`, scheme or driv
 | `fringe` (4.2) | how far the bangs stand off the face: the depth of each `hair_front` layer times this (0 lies on the face). A reader draws a layer of depth `d` at most `max(d, 0.3)` deep |
 | `parts` (4.3) | how far the soft parts move (`rig.parts`, Appendix E); more than 2 counts as 2; 0 turns them off, and the picture is as without them |
 | `parts_ear`, `parts_cheek`, `parts_mass` (4.3) | each kind's on top of `parts`: the ears' swing and twitches, the cheeks' give, the masses' sway. A kind moves `parts` times its own, at most 2; 0 turns that kind off |
+| `lash_bounce` (4.3) | the eyelashes' small bounce at the end of a blink, on a model with lid curves |
+| `shading` (4.3) | light and shade as the head and body turn: a gloss gliding over the bangs, shade on the far cheek and the far side of the body, a little depth in the eye sockets |
+| `bangs_shadow` (4.3) | the bangs' soft shadow on the forehead |
+| `relief` (4.3) | depth as the head turns: the face's (nose, cheeks, eye sockets; glasses stand off it), none on a model with keyforms, which draw the turn themselves; and the shoulders' twist |
+| `full_body_wave` (4.3) | a full-body model's hem waves and flares (a skirt layer of its own drapes), and its waist leans into a turn |
+| `hair_wave` (4.3) | the hair's left and right sides move on their own, with a wave along the strands |
+| `talk_coupling` (4.3) | eyes, brows and cheeks move a little with the mouth while talking and smiling |
+| `eye_jelly` (4.3) | the eyes' give when the head moves fast |
+| `eye_shine` (4.3) | a switch, `1` on: the eye highlights (`shine_*` layers) follow the gaze, twinkle and stay on the iris through a half-blink, on a model without hair chains too (one with chains has had the first two all along) |
+
+Each of the 4.3 effects but `eye_shine`: 0 or missing is off, 1 the designed strength, 1.5 the most (more counts as
+1.5). The reference player plays none of them on a `mascot`. A reader that does not know them draws the model as
+without them.
 
 `anchors` (all in canvas pixels):
 
@@ -229,9 +245,33 @@ The array order is the drawing order. Each layer:
 | `brows` | `"redrawn"`: this expression drew its own brows, so the neutral `brows` layer fades out with it |
 | `bones`, `rigid` | the `rig.chains` that bend this layer; the point the whole layer hangs from |
 | `blush`, `show`, `hide` | opacity weighted by expressions |
+| `toggle`, `toggle_show` | 4.3: the toggle slot it belongs to, and its expressions as a toggle layer (below) |
 | `fall`, `fall_end` | where front / side hair's parallax starts and stops fading (shares of the head ellipse) |
 
 `L` and `R` in ids and roles are the **image's** left and right, not the character's.
+
+### Toggles (4.3)
+
+`toggles` lists the parts the viewer switches on and off, apart from the expressions: a hat, glasses, another eye
+highlight. A slot: `id` (`^[A-Za-z0-9_-]{1,64}$`), `group` (at most one slot of a group is on: switching one on switches
+the others off), `default` (on when the model loads; `true` when missing, and in a group only the first that says so),
+`label` (names by language, as for expressions) and `hotkey` (`1`–`9`, a suggestion).
+
+```json
+"toggles": [{ "id": "hat", "label": { "en": "Hat", "zh": "帽子" } }, { "id": "bow_a", "group": "bow" }, { "id": "bow_b", "group": "bow", "default": false }],
+"layers": [
+  { "id": "hair_top", "toggle": "!hat", … },
+  { "id": "x_hat", "toggle": "hat", "show": { "x_toggle": 1 }, … }
+]
+```
+
+A layer names its slot in `toggle`, and is drawn while the slot is on; written `!<id>`, while it is off (the hair a hat
+covers). A slot `toggles` does not declare is off. A reader before 4.3 knows no toggles and would draw every variant
+at once, so a layer drawn only while its slot is on carries `"show": { "x_toggle": 1 }`: no expression has that id,
+so such a reader never draws it, and a reader of toggles leaves that key out of `show`. The layer's expressions go in
+`toggle_show`, weighted as `show`, not in `show`, where an older reader would draw the layer with them. A `!<id>`
+layer needs neither: an older reader draws the model as with every slot off. A model that must not be drawn that way
+lists `toggles` in `requires`.
 
 ## 8. Validity beyond the schema
 
@@ -239,18 +279,20 @@ Writers MUST produce, and readers MAY refuse anything else:
 
 1. Layer ids and expression ids are unique, and so are hotkeys.
 2. `clip` names a layer; each of `bones` names a chain in `rig.chains`.
-3. Every `expression`, and every key of `blush`, `show`, `hide` and a chain's `bias`, is an id in `expressions`.
+3. Every `expression`, and every key of `blush`, `show`, `hide`, `toggle_show` and a chain's `bias`, is an id in
+   `expressions`, but `x_toggle` in a toggle layer's `show` (§7).
 4. `frames` and `visemes` have the same length; a `mouth` has at least three frames (closed, half, open).
 5. Every image and every file in `files` is in the package; every image is the size of its layer's box.
 6. Every layer's box lies inside the canvas.
 7. Every entry of `requires` is a feature the reader has.
 8. Writers start ids outside the standard list with `x_`.
 9. A model with `anchors.body` lists `full_body` in `requires` and has `anchors.frame` (§5).
+10. Slot ids in `toggles` are unique, and each layer's `toggle` names one of them.
 
 What readers do:
 
 1. Read `format: "livliv-model"` up to the newest `version` they know; refuse a newer one, saying so ("update the
-   player"). `format: "livemaker-puppet"` (or no `format`) is the previous format, [read as it is](FORMAT-v3.md).
+   player"). `format: "livemaker-puppet"` (or no `format`) is the previous format, [read as it is](docs/FORMAT-v3.md).
 2. Refuse a model whose `requires` names a feature they do not have, naming it. Ignore fields they do not know, and
    skip a soft part of a kind they do not know, or that needs a field they do not know (Appendix E).
 3. Use defaults for missing optional fields; draw an unknown `role` as a plain layer; refuse an unknown `group`.
@@ -291,8 +333,10 @@ Changes:
   `tuning.hair_sway` and `tuning.hair_rest` (from Player 0.6). A reader without them plays the defaults.
 - **4.3**: soft parts, `rig.parts` (Appendix E): an upright animal ear, a cheek a pointer presses and pulls, and a soft
   mass that sways with the body, with the blocks they share (cuts, pins, a mask, layer groups left still) and `needs`;
-  and `tuning.parts` (§5). LivLiv Player reads them after 0.6.1 (unreleased); earlier readers ignore them and draw the same picture,
-  with the parts still. Not a feature in `requires`.
+  and `tuning.parts` (§5). Toggles: `toggles`, `layer.toggle`, `toggle_show` and the feature `toggles` (§7).
+  `brow_style` (§2). The effects in `tuning`, from `lash_bounce` to `eye_shine` (§5), off unless named. LivLiv Player
+  reads them from 0.7; earlier readers ignore them and draw the same picture: the parts still, the layers of a slot
+  that is on hidden (`x_toggle`), no effects. Only `toggles` is a feature in `requires`, and only where a model lists it.
 
 ## Appendix A: standard expression ids (4.0)
 
@@ -323,6 +367,8 @@ Changes:
 | `expr_brows` | an expression's brow zone, drawn over the bangs | `expression` |
 | `blush` | a blush | `blush` |
 | `neck_shadow` | the jaw's shadow on the neck, over the body | |
+| `glasses` | separated eyewear over the eyes (moves with the head, slightly deeper 3D relief on head turns) | |
+| `skirt` | separated skirt over straight full-body legs (drives independent waist-pivoted cloth physics while keeping legs distortion-free) | `anchors.body.hem_y`, `anchors.body.hem_x` |
 | `hole`, `edge`, `edge_wide` | masks a player asks for (never drawn by themselves) | |
 | none | a plain layer moving with its `group` | |
 

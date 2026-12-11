@@ -2,7 +2,8 @@
 // hair layers' weights over the body, from the neck down) is checked in the browser smoke test, with the frames it draws.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { HAIR_REST_DEFAULT, hairRestOf, type Tuning } from '../src/runtime/puppet'
+import { HAIR_REST_DEFAULT, hairRestOf } from '../src/runtime/model'
+import type { Tuning } from '../src/runtime/params'
 
 describe('hair resting on the body', () => {
   it('is on by default: a model that says nothing gets 1', () => {

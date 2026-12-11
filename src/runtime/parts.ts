@@ -10,85 +10,9 @@
 // groups left still. Kinds this player does not know are skipped, and so is a part that needs a field it does not know;
 // a part that is not valid is dropped: the model plays on without it, as a player from before 4.3 plays it.
 import { GROUPS, LIMITS } from './format'
-
-/** the shared building blocks any part may carry (FORMAT.md Appendix E.4): cuts across an axis, lines that keep still,
- *  a grid of how much each place may move, layer groups left where they are, and the fields the part needs a reader to
- *  know (a reader that does not know one skips the part) */
-export interface SharedDef {
-  cuts?: { axis: 'x' | 'y'; from: number; to: number }[]
-  pins?: { line: [number, number][]; near: number; far: number }[]
-  mask?: { origin: [number, number]; step: number; size: [number, number]; data: string }
-  avoid?: string[]
-  needs?: string[]
-}
-/** an upright animal ear as model.json gives it (FORMAT.md, Appendix E). Model px; a missing field takes EAR's default */
-export interface EarDef extends SharedDef {
-  kind: 'ear'
-  id: string
-  /** root first (where the ear meets the head), then toward the tip: the field is 0 at the root and rises to 1 along it */
-  spine: [number, number][]
-  /** half the band's width across the spine, at the root and at the tip (linear between): all of the ear inside it */
-  width: [number, number]
-  /** the soft edge past the width, a share of width[0] */
-  feather?: number
-  /** the share of the spine over which the weight rises to 1: less turns the upper ear stiffly and bends only its base */
-  bend?: number
-  /** the spring: its frequency (Hz) and damping ratio */
-  hz?: number; damp?: number
-  /** how far the root's acceleration throws it (1: a free pendulum of the ear's length) */
-  drive?: number
-  /** the most it turns either way (degrees) */
-  max_angle?: number
-  /** 0..1: how much it keeps hanging as the head rolls */
-  hang?: number
-  /** a twitch's peak (degrees, outward); 0: it never twitches */
-  twitch?: number
-  /** seconds between twitches, drawn evenly from this range */
-  twitch_every?: [number, number]
-}
-/** a cheek (FORMAT.md, Appendix E.2): a soft ellipse a pointer presses and pulls */
-export interface CheekDef extends SharedDef {
-  kind: 'cheek'
-  id: string
-  center: [number, number]
-  radius: [number, number]
-  /** the share of the radii at full weight */
-  core?: number
-  /** the spring it comes back on, let go */
-  hz?: number; damp?: number
-  /** how far a drag pulls it (model px, a soft limit; CHEEK_REACH x radius[0] when missing) */
-  reach?: number
-  /** the share of `reach` it may be pushed toward the face's middle */
-  inward?: number
-  /** a press: the dent's depth, and how far the whole is pushed in (a share of reach) */
-  press?: number; squish?: number
-}
-/** a soft mass (FORMAT.md, Appendix E.3): one or two lobes, each moving whole as the body moves, the give in a band round
- *  them */
-export interface MassDef extends SharedDef {
-  kind: 'mass'
-  id: string
-  lobes: { center: [number, number]; radius: [number, number] }[]
-  /** the band past a lobe, up, to the sides and down, in its radii */
-  band?: [number, number, number]
-  hz?: number; damp?: number
-  /** the second lobe's spring: its frequency, a share of the first's, and its travel shown */
-  pair?: { hz?: number; gain?: number }
-  /** how much more the lower part of a lobe travels than its top */
-  swing?: number
-  /** how much it narrows as it drops and widens as it lifts */
-  squash?: number
-  /** how far the body's acceleration throws it, the share of that sideways, and how far it trails the body (s) */
-  drive?: number; side?: number; lag?: number
-  /** the head's turn, nod and roll as the body's motion at the mass (model px per degree) */
-  head?: [number, number, number]
-  /** how far it rises at a full breath (model px), and a push down as the mouth opens (model px per opening per second) */
-  breath?: number; talk?: number
-  /** the most it moves (model px, a soft limit) */
-  max: number
-}
-/** an entry of rig.parts as a writer gives it: a kind this player knows, or any other (skipped) */
-export type PartDef = EarDef | CheekDef | MassDef | { kind: string; id: string; [field: string]: unknown }
+import type { CheekDef, EarDef, MassDef, SharedDef } from './model'
+// their strengths, which the renderer reads every frame, are in the core (parts-gain.ts)
+export { PARTS_GAIN_MAX, partsGain } from './parts-gain'
 
 /** the shared building blocks as the player plays them */
 export interface Shared {
@@ -144,8 +68,6 @@ const KIND_FIELDS: Readonly<Record<Part['kind'], ReadonlySet<string>>> = {
 export const PART_FIELDS: ReadonlySet<string> = new Set([...KIND_FIELDS.ear, ...KIND_FIELDS.cheek, ...KIND_FIELDS.mass])
 /** a part's id: as a layer's (the schema's id) */
 const ID = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
-/** tuning.parts above this counts as this: the parts' motion at twice its own is as far as a picture bends cleanly */
-export const PARTS_GAIN_MAX = 2
 
 /** A twitch is a short push on the spring (sin², TWITCH_PUSH s): it eases in over two or three frames at 60 fps instead
  *  of jumping, and the spring brings the ear back. A character's ears share one rhythm: each time one of them twitches,
@@ -168,11 +90,6 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const point = (q: unknown): q is [number, number] => Array.isArray(q) && q.length === 2 && finite(q[0]) && finite(q[1])
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/
-
-/** tuning.parts as the player reads it: 0 (off) to PARTS_GAIN_MAX, anything not a number from 0 up the default 1 */
-export function partsGain(v: unknown): number {
-  return finite(v) && v >= 0 ? Math.min(v, PARTS_GAIN_MAX) : 1
-}
 
 /** The soft parts of a model this player plays: its rig.parts read as untrusted input. Never throws: an entry of a kind
  *  this player does not know, or that needs a field it does not know, is skipped; one that is not valid (FORMAT.md
@@ -521,19 +438,6 @@ export function withinBudget<P extends { field: SoftField; id: string }>(parts: 
 }
 
 // ------------------------------------------------------------------------------------------------ motion and drivers
-
-/** each kind's strength: tuning.parts times the kind's own (partsEar, partsCheek, partsMass), each read as partsGain
- *  reads it, at most PARTS_GAIN_MAX. 0 is off
- *  @internal */
-export interface PartsGains { ear: number; cheek: number; mass: number }
-/** @internal */
-export function partsGains(t: { parts?: unknown; partsEar?: unknown; partsCheek?: unknown; partsMass?: unknown }): PartsGains {
-  const all = partsGain(t.parts), of = (v: unknown) => Math.min(PARTS_GAIN_MAX, all * partsGain(v))
-  return { ear: of(t.partsEar), cheek: of(t.partsCheek), mass: of(t.partsMass) }
-}
-/** whether any kind is on
- *  @internal */
-export const partsOn = (g: PartsGains) => g.ear > 0 || g.cheek > 0 || g.mass > 0
 
 /** what a part's spring reads each physics sub-step
  *  @internal */

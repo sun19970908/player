@@ -79,9 +79,14 @@ export class PngBody implements Body {
     g.drawImage(img, -dw / 2, -dh, dw, dh)
     g.restore()
     const point = (x: number, y: number): [number, number] => [(w / 2 + dx + x * Math.cos(rotation) - y * Math.sin(rotation)) / w, (h - dy + x * Math.sin(rotation) + y * Math.cos(rotation)) / h]
-    for (const name of ['head', 'body'] as const) {
-      const y = -dh * (name === 'head' ? .74 : .35)
-      this.anchors[name] = projectedAnchor(point(0, y), point(dw * (name === 'head' ? .16 : .3), y), h / w)
+    for (const [name, yShare, rxShare] of [
+      ['head', 0.74, 0.16],
+      ['body', 0.35, 0.3],
+      ['eyes', 0.74, 0.08],
+      ['crown', 0.87, 0.16],
+    ] as const) {
+      const y = -dh * yShare
+      this.anchors[name] = projectedAnchor(point(0, y), point(dw * rxShare, y), h / w)
     }
   }
 

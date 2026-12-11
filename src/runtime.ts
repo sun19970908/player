@@ -5,19 +5,22 @@
 // when face tracking starts.
 
 // the renderer
+export { Puppet, type MeshView, type LayerHit } from './runtime/puppet'
+export { IdleDriver } from './runtime/idle'
+export { defaultParams, PARAM_RANGES, smooth, eyeFade, BLINK_HOLD, blinkOpen, blinkOver, defaultTuning, type Params, type Tuning } from './runtime/params'
+export { lidCurveFits } from './runtime/eyes'
+export { loadBlob, loadImage, packUrl } from './runtime/load'
+// the model file: what it holds, reading it, its limits
+export { defaultRig, FRINGE_MAX, fringeScale, fringeTop } from './runtime/model'
+export type {
+  ModelDef, LayerDef, KeyformFile, Rig, ChainDef, BrowLine, Labels, ModelMeta, ModelFiles, Watermark, SharedDef, EarDef, CheekDef, MassDef, PartDef,
+} from './runtime/model'
 export {
-  Puppet, IdleDriver, defaultParams, PARAM_RANGES, smooth, eyeFade, BLINK_HOLD, blinkOpen, blinkOver, defaultRig, defaultTuning, keyformsFit, lidCurveFits,
-  loadBlob, loadImage, packUrl, FRINGE_MAX, fringeScale, fringeTop,
-} from './runtime/puppet'
-export type { Params, Tuning, ModelDef, LayerDef, KeyformFile, Rig, ChainDef, BrowLine, MeshView, LayerHit } from './runtime/puppet'
-// the model file: reading it, its limits
-export {
-  readModel, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, LEGACY_VERSION, FEATURES, LIMITS, latticeCell, latticeOf, pickLabel, langOf, uiLang,
+  readModel, keyformsFit, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, LEGACY_VERSION, FEATURES, LIMITS, latticeCell, latticeOf, pickLabel, langOf, uiLang,
 } from './runtime/format'
-export type { Labels, ModelMeta, ModelFiles, Watermark } from './runtime/format'
 // soft parts (rig.parts): reading them as the player does, their fields and motion
 export { readParts, partsGain, PART_KINDS } from './runtime/parts'
-export type { SharedDef, EarDef, CheekDef, MassDef, PartDef, Shared, Ear, Cheek, Mass, Part, TouchReaction } from './runtime/parts'
+export type { Shared, Ear, Cheek, Mass, Part, TouchReaction } from './runtime/parts'
 // full-body characters
 export { fullBody, fitBox, BODY_POINTS, type Fit, type FullBody, type BodyAnchors } from './runtime/fullbody'
 // motion: the idle, actions, talking, filters
