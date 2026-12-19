@@ -164,6 +164,19 @@ test('every feel setting, in the schema under its format-4 name, comes through t
   assert.deepEqual(m.tuning, Object.fromEntries(Object.entries(runtime).map(([k, v], i) => [v, k === 'eye_shine' ? 1 : 0.5 + i / 10])))
 })
 
+test('profile.eyelids (4.4): open_shut comes through, anything else is any; the schema lists both', () => {
+  const schema = JSON.parse(readFileSync(new URL('../schema/livliv-model-v4.json', import.meta.url), 'utf8'))
+  assert.deepEqual(schema.$defs.profile.properties.eyelids.enum, ['any', 'open_shut'])
+  const copy = JSON.parse(readFileSync(new URL('../schema/livliv-model-v4.4.json', import.meta.url), 'utf8'))
+  assert.deepEqual({ ...copy, $id: schema.$id, title: schema.title }, schema)
+  const src = example(), before = readModel(src).profile!
+  assert.equal(before.eyelids, undefined)
+  src.profile.eyelids = 'open_shut'
+  assert.deepEqual(readModel(src).profile, { ...before, eyelids: 'open_shut' })
+  // a value of a later version, or a mistake, is any: the lids drawn as before rather than the model refused
+  for (const v of ['any', 'half', 1, true]) { src.profile.eyelids = v; assert.equal(readModel(src).profile!.eyelids, undefined, String(v)) }
+})
+
 test('labels by language', () => {
   const L = { zh: '生气', 'zh-Hant': '生氣', en: 'Angry', ja: '怒り' }
   assert.equal(pickLabel(L, 'ja-JP', 'angry'), '怒り')

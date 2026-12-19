@@ -25,6 +25,9 @@ export const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
+/** how opaque a 2D expression patch is drawn at its weight: hidden up to 0.3, whole from 0.7 */
+export const patchAlpha = (w: number) => smooth(0.3, 0.7, w)
+
 /** the open eye's opacity (its patch, iris and highlights) at eye-open `open`. With the blink hand-over
  *  (Puppet.blinkHandover) it is drawn whole until it is squashed to a thin slit and goes between 0.06 and 0.03; without,
  *  it fades from 0.2 to 0.02 while the closed eye comes in under it, and the two half there showed the iris as a
@@ -40,6 +43,10 @@ export const blinkOpen = (t: number, hold = 0) => {
   const b = t / 0.075, h = hold / 0.075
   return Math.max(0, Math.min(1, b < 1 ? 1 - b : b < 1 + h ? 0 : b < 2.6 + h ? (b - 1 - h) / 1.6 : 1))
 }
+/** profile.eyelids "open_shut" (FORMAT §5): a drawing with an open eye and a shut one only, whose half-closed lid would
+ *  uncover skin it does not have. Each eye is drawn shut below this openness (after every squint), else wide open. A
+ *  blink stays shut about 90 ms (5 frames at 60 fps); a narrowed look (look squint, a smile) stays open */
+export const OPEN_SHUT_BELOW = 0.3
 /** whether a blink that began `t` s ago is over */
 export const blinkOver = (t: number, hold = 0) => t / 0.075 >= 2.6 + hold / 0.075
 

@@ -42,15 +42,41 @@ export class PixelBudget {
     return new Uint8ClampedArray(w * h * 4)
   }
 
-  /** Decode one of the package's images: its size is read from its header (PNG, JPEG or WebP), held to LIMITS.texture
-   *  a side, and charged first. */
-  async decode(blob: Blob, name = 'an image'): Promise<DecodedImage> {
+  /** Remaining pixels in an account. */
+  remaining(account: PixelAccount): number {
+    return Math.max(0, this.limit[account] - this.spent[account])
+  }
+
+  /** Whether the underlying image backend can decode straight to a smaller target size. */
+  get canDecodeSized(): boolean {
+    return typeof this.ops.decodeSized === 'function'
+  }
+
+  /** Read an image's dimensions from its header (PNG, JPEG or WebP) and hold it to LIMITS.texture on a side. */
+  async peekSize(blob: Blob, name = 'an image'): Promise<{ width: number; height: number }> {
     let head = await readBytes(blob.slice(0, 32), 32)
     if (head[0] === 0xff && head[1] === 0xd8) head = await readBytes(blob.slice(0, JPEG_HEAD), JPEG_HEAD)
     const size = imageSize(head)
     if (!size) throw new LivLivError('invalid', `LivLiv import: ${name} is not a PNG, JPEG or WebP image`)
     if (size.width > LIMITS.texture || size.height > LIMITS.texture) {
       throw new LivLivError('too-large', `LivLiv import: ${name} is ${size.width} × ${size.height}, larger than ${LIMITS.texture} on a side`)
+    }
+    return size
+  }
+
+  /** Decode one of the package's images: its size is read from its header (PNG, JPEG or WebP), held to LIMITS.texture
+   *  a side, and charged first. When `target` is smaller than the source and `ops.decodeSized` is available, decodes
+   *  directly at the smaller size and charges the decoded target pixels. */
+  async decode(blob: Blob, name = 'an image', target?: { width: number; height: number }): Promise<DecodedImage> {
+    const size = await this.peekSize(blob, name)
+    if (target && this.ops.decodeSized && (target.width < size.width || target.height < size.height)) {
+      const tw = Math.max(1, Math.min(size.width, Math.round(target.width)))
+      const th = Math.max(1, Math.min(size.height, Math.round(target.height)))
+      this.charge('decode', tw * th)
+      const img = await this.ops.decodeSized(blob, tw, th)
+      const more = img.width * img.height - tw * th
+      if (more > 0) this.charge('decode', more)
+      return img
     }
     this.charge('decode', size.width * size.height)
     const img = await this.ops.decode(blob)

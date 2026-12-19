@@ -14,7 +14,7 @@ import { claimCanvas } from './release'
 
 export { LivLivError }
 export type { ParameterProfile, ParameterSample, ParameterRule } from './profile'
-export type { ActionId, Driver, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, Tuning, View } from './base'
+export type { ActionId, Driver, ExpressionOptions, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, Tuning, View } from './base'
 
 /** an expression a Body can show: `labels` its names by language (BCP 47 tag -> name), `label` the one to fall back on */
 export interface BodyExpression { id: string; label: string; labels?: Labels }

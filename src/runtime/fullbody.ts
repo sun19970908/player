@@ -42,6 +42,8 @@ export const FB_ANKLE_BAND: [number, number] = [0, 0.3]
 export const FB_CAM_SWAY = 3
 /** how far the webcam's lean down may crouch the character (share of the frame's height) */
 export const CROUCH_CAM = 0.04
+/** how far below the view's top edge an action's growth (approach) keeps the top of the figure, a share of the view's height */
+export const TOP_ROOM = 0.01
 /** the hips follow the upper body through a spring: FB_HIP_SLIDE of its sideways slide, FB_HIP_BACK of its lean's
  *  move the other way (a lean from the waist balances over the feet), and a slow shift of weight of their own
  *  (FB_HIP_IDLE face widths). They tilt with how far they are off centre (the hip on the side

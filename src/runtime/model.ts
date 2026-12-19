@@ -185,7 +185,7 @@ export interface ModelDef {
   /** labels: every language's name (v4), label the one picked for this page */
   expressions?: { id: string; label: string; labels?: Labels; key?: string }[]
   /** class.input: what the build saw in the picture, read by lidCurveFits */
-  profile?: { id: string; label: string; class?: { input?: { facing?: string; glasses?: boolean } } }
+  profile?: { id: string; label: string; class?: { input?: { facing?: string; glasses?: boolean } }; eyelids?: 'open_shut' }
   rig?: Partial<Rig>
   /** the version of the layer images, added by the server: a hash of their names and bytes */
   tex?: string

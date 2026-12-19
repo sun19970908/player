@@ -2,7 +2,7 @@
 // the tracking tests play, and the mark's timing and place.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ActionPlayer } from '../src/runtime/actions'
+import { ActionPlayer, KEYED, type KeyedId } from '../src/runtime/actions'
 import { IdleDriver } from '../src/runtime/idle'
 import { PARAM_RANGES, defaultParams, type Params } from '../src/runtime/params'
 import { TalkMotion } from '../src/runtime/talk'
@@ -51,6 +51,158 @@ describe('actions', () => {
       assert.ok(Object.values(a.update(1 / 60)).every((v) => !v))
     })
   }
+
+  const keyedIds = Object.keys(KEYED) as KeyedId[]
+  /** plays one move to its end at 60 fps on the side `side` (Math.random below 0.5: -1), the offsets of every frame */
+  const run = (id: KeyedId, strength = 1, grounded = false, side = 1) => {
+    const random = Math.random
+    Math.random = () => (side < 0 ? 0.25 : 0.75)
+    const a = new ActionPlayer()
+    try { a.grounded = grounded; a.play(id, strength) } finally { Math.random = random }
+    const frames: { o: Partial<Params>; y: number; busy: boolean }[] = []
+    for (let i = 0; i < 240; i++) { const o = { ...a.update(1 / 60) }; frames.push({ o, y: a.y, busy: a.busy }) }
+    return frames
+  }
+
+  for (const id of keyedIds) {
+    it(`keyed ${id} moves, then ends with nothing left`, () => {
+      const f = run(id)
+      assert.ok(f.some((x) => Object.values(x.o).some((v) => Math.abs(v ?? 0) > 0.01) || Math.abs(x.y) > 0))
+      const end = f[f.length - 1]
+      assert.equal(end.busy, false)
+      assert.ok(Object.values(end.o).every((v) => !v) && end.y === 0)
+    })
+  }
+
+  it('a name no move has plays nothing, even one every object has (toString, constructor)', () => {
+    for (const id of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'nope']) {
+      const a = new ActionPlayer()
+      a.play(id as KeyedId)
+      assert.equal(a.busy, false, id)
+      for (let i = 0; i < 3; i++) assert.deepEqual({ ...a.update(1 / 60) }, {}, id)
+    }
+  })
+
+  it('keyed moves stay within the idle moves\' reach: the head 16 degrees, the body 4, the gaze aside 0.78', () => {
+    for (const id of keyedIds) for (const side of [-1, 1]) for (const { o } of run(id, 1, false, side)) {
+      for (const k of ['angleX', 'angleY', 'angleZ'] as const) assert.ok(Math.abs(o[k] ?? 0) <= 16 + 1e-9, `${id} ${k} ${o[k]}`)
+      for (const k of ['bodyX', 'bodyZ'] as const) assert.ok(Math.abs(o[k] ?? 0) <= 4 + 1e-9, `${id} ${k} ${o[k]}`)
+      assert.ok(Math.abs(o.eyeBallX ?? 0) <= 0.78, `${id} eyeBallX ${o.eyeBallX}`)
+      for (const k of ['eyeBallY', 'browLY', 'browRY', 'eyeLOpen', 'eyeROpen', 'vowel', 'breath'] as const) assert.ok(Math.abs(o[k] ?? 0) <= 1 + 1e-9, `${id} ${k}`)
+      assert.ok((o.mouthOpen ?? 0) >= -1e-9 && (o.mouthOpen ?? 0) <= 1 + 1e-9, `${id} mouthOpen ${o.mouthOpen}`)
+    }
+  })
+
+  it('approach and stepBack scale the picture at most 6 % and give it back; on the ground no keyed move lifts it', () => {
+    for (const id of keyedIds) for (const grounded of [false, true]) for (const side of [-1, 1]) {
+      const random = Math.random
+      Math.random = () => (side < 0 ? 0.1 : 0.9)
+      const a = new ActionPlayer()
+      try { a.grounded = grounded; a.play(id) } finally { Math.random = random }
+      let most = 0
+      for (let i = 0; i < 300; i++) {
+        a.update(1 / 60)
+        most = Math.max(most, Math.abs(a.s - 1))
+        if (grounded) assert.ok(a.y <= 1e-9, `${id} lifts a full-body character: ${a.y}`)
+      }
+      assert.ok(most <= 0.06 + 1e-9, `${id} scales ${most}`)
+      assert.equal(a.s, 1)
+      if (id === 'approach' || id === 'stepBack') assert.ok(most > 0.03, `${id} hardly scales: ${most}`)
+    }
+  })
+
+  it('a keyed move scales with its strength, its blinks stay whole, and it plays on either side', () => {
+    const swap: Partial<Record<keyof Params, keyof Params>> = { eyeLOpen: 'eyeROpen', eyeROpen: 'eyeLOpen', browLY: 'browRY', browRY: 'browLY' }
+    for (const id of keyedIds) {
+      const full = run(id), soft = run(id, 0.55), other = run(id, 1, false, -1)
+      const whole = !!KEYED[id].wholeEye
+      full.forEach((a, i) => {
+        const b = soft[i], c = other[i]
+        for (const [k, v] of Object.entries(a.o) as [keyof Params, number][]) {
+          const eye = k === 'eyeLOpen' || k === 'eyeROpen'
+          assert.ok(Math.abs((b.o[k] ?? 0) - v * (eye && whole ? 1 : 0.55)) < 1e-9, `${id} ${k}`)
+          const mirrored = k === 'angleX' || k === 'angleZ' || k === 'bodyX' || k === 'bodyZ' || k === 'eyeBallX'
+          const ck = swap[k] ?? k
+          assert.ok(Math.abs((c.o[ck] ?? 0) - (mirrored ? -v : v)) < 1e-9, `${id} ${k} side`)
+        }
+        assert.ok(Math.abs(b.y - a.y * 0.55) < 1e-9)
+        assert.equal(b.busy, a.busy)
+      })
+    }
+  })
+
+  it('asymmetric moves (wink, smug, skeptical) split eyes/brows cleanly and mouth moves yield while speaking', () => {
+    const winkFrames = run('wink', 0.6, false, 1)
+    assert.ok(winkFrames.some((f) => (f.o.eyeLOpen ?? 0) <= -0.95 && f.o.eyeROpen === undefined), 'wink shuts one eye fully even at soft strength')
+    const winkMirror = run('wink', 0.6, false, -1)
+    assert.ok(winkMirror.some((f) => (f.o.eyeROpen ?? 0) <= -0.95 && f.o.eyeLOpen === undefined), 'mirrored wink shuts the other eye')
+    for (const id of ['smug', 'skeptical'] as const) {
+      const frames = run(id, 1, false, 1)
+      assert.ok(frames.some((f) => Math.abs((f.o.browLY ?? 0) - (f.o.browRY ?? 0)) > 0.5), `${id} asymmetric brows`)
+      assert.ok(frames.some((f) => Math.abs((f.o.eyeLOpen ?? 0) - (f.o.eyeROpen ?? 0)) > 0.08), `${id} asymmetric eyelids`)
+    }
+    const quiet = new ActionPlayer(), talking = new ActionPlayer()
+    talking.speaking = true
+    quiet.play('gasp'); talking.play('gasp')
+    let quietMouth = 0, talkMouth = 0
+    for (let i = 0; i < 90; i++) {
+      quietMouth = Math.max(quietMouth, quiet.update(1 / 60).mouthOpen ?? 0)
+      talkMouth = Math.max(talkMouth, talking.update(1 / 60).mouthOpen ?? 0)
+    }
+    assert.ok(quietMouth > 0.3, 'gasp opens a small round mouth when quiet')
+    assert.equal(talkMouth, 0, 'gasp leaves mouthOpen untouched while speaking')
+    const face = new ActionPlayer(), plain = new ActionPlayer()
+    face.play('flinch'); plain.play('perk')
+    let maxFaceW = 0, maxPlainW = 0
+    for (let i = 0; i < 120; i++) {
+      face.update(1 / 60); plain.update(1 / 60)
+      maxFaceW = Math.max(maxFaceW, face.faceW)
+      maxPlainW = Math.max(maxPlainW, plain.faceW)
+    }
+    assert.ok(maxFaceW > 0.85, 'usesFace moves raise faceW to duck overlay patches')
+    assert.equal(face.faceW, 0, 'faceW returns to 0 after the move ends')
+    assert.equal(maxPlainW, 0, 'existing moves never change faceW')
+    // wink and flinch must cross lid fade zone eyeOpen in (0.05, 0.35) crisply (<= 45 ms per edge) and reach exact 0.0
+    for (const id of ['wink', 'flinch'] as const) {
+      const a = new ActionPlayer()
+      const random = Math.random; Math.random = () => 0.75
+      try { a.play(id) } finally { Math.random = random }
+      let runLen = 0, maxEdgeMs = 0, minOpen = 1
+      for (let i = 0; i < 240; i++) {
+        const o = a.update(1 / 240)
+        const open = Math.max(0, Math.min(1, 1 + (o.eyeLOpen ?? 0)))
+        minOpen = Math.min(minOpen, open)
+        if (open > 0.05 && open < 0.35) { runLen++; maxEdgeMs = Math.max(maxEdgeMs, (runLen / 240) * 1000) }
+        else runLen = 0
+      }
+      assert.equal(minOpen, 0, `${id} reaches exact 0.0 shut`)
+      assert.ok(maxEdgeMs <= 45, `${id} lid crossfade zone duration ${maxEdgeMs.toFixed(1)} ms exceeds 45 ms`)
+    }
+  })
+
+  it("a move's mouth gives way to talking, between syllables too, and comes back after a moment of quiet", () => {
+    for (const id of ['gasp', 'flinch'] as const) {
+      // talking: the mouth open every other frame (the closed frames between syllables), for the whole move
+      const a = new ActionPlayer()
+      a.play(id)
+      let most = 0
+      for (let i = 0; i < 60; i++) { a.speaking = i % 3 !== 2; const o = a.update(1 / 60); most = Math.max(most, Math.abs(o.mouthOpen ?? 0), Math.abs(o.vowel ?? 0)) }
+      assert.equal(most, 0, `${id}: no mouth between syllables`)
+      // quiet from 0.1 s into it: none for 0.15 s more, then it comes in
+      const b = new ActionPlayer()
+      b.speaking = true; b.update(1 / 60)
+      b.play(id)
+      const mouth: number[] = []
+      for (let i = 0; i < 40; i++) { b.speaking = i < 6; mouth.push(b.update(1 / 60).mouthOpen ?? 0) }
+      assert.ok(mouth.slice(0, 6 + 8).every((m) => m === 0), `${id}: none in the first 0.15 s of quiet`)
+      assert.ok(Math.max(...mouth) > 0.05, `${id}: then it opens`)
+    }
+  })
+
+  it('on the ground a keyed move only dips (a crouch), never lifts the feet', () => {
+    for (const id of keyedIds) for (const { y } of run(id, 1, true)) assert.ok(y <= 0, `${id} ${y}`)
+    assert.ok(run('perk').some((x) => x.y > 0) && run('perk', 1, true).some((x) => x.y < 0))
+  })
 
   it('away eases in, and out when pressed again', () => {
     const a = new ActionPlayer()
@@ -116,6 +268,20 @@ describe('the players\' idle (attend: follows the pointer with the eyes and the 
     assert.ok(a.at(-1)!.eyeBallX > 0.2, `held: eyes ${a.at(-1)!.eyeBallX}`)
     assert.ok(b.at(-1)!.eyeBallX < -0.2, `free: eyes ${b.at(-1)!.eyeBallX}`)
     assert.equal(held.lv.hold, true)
+  })
+
+  it("the pointer resting on the face brings a smile, which an expression coming in takes back at once", () => {
+    const idle = new Idle(), P = defaultParams()
+    let started = -1, free = true
+    for (let i = 0; i < 5 * 60; i++) {
+      idle.pointer(seen, 200, 120, 400, 500, true)
+      P.smile = 0  // the page's (the player starts each frame from its values)
+      idle.apply(P, i / 60, 1 / 60, { busy: false, tracked: false, faceFree: free, hold: false })
+      idle.shown(P)
+      if (started < 0 && P.smile > 0) { started = i; free = false }  // an expression is set as the smile starts
+      else if (started >= 0) assert.equal(P.smile, 0, `smile ${P.smile} under an expression, frame ${i}`)
+    }
+    assert.ok(started >= 0, 'smiled')
   })
 
   it('lookAt holds the attention, whatever the pointer does; null lets go', () => {

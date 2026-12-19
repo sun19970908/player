@@ -23,6 +23,7 @@
 // ~25-30 degrees, the eyes all the way); the idle under the webcam keeps it, so the params while tracking are exactly
 // what they were
 import { blinkOpen, blinkOver, type Params } from './params'
+import { sample, type Track } from './keys'
 import type { Puppet } from './puppet'
 
 const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -39,19 +40,6 @@ function noise(t: number, seed: number) {
   return (h(i) * (1 - u) + h(i + 1) * u) * 2 - 1
 }
 const fbm = (t: number, seed: number) => noise(t, seed) * 0.7 + noise(t * 2.3, seed + 17) * 0.3
-
-/** a keyframed track [[seconds, value], ...]: cubic through the keys, flat at the first and last */
-type Track = [number, number][]
-function sample(k: Track, t: number) {
-  if (t <= k[0][0]) return k[0][1]
-  const n = k.length - 1
-  if (t >= k[n][0]) return k[n][1]
-  let i = 0
-  while (t > k[i + 1][0]) i++
-  const slope = (j: number) => (j <= 0 || j >= n ? 0 : (k[j + 1][1] - k[j - 1][1]) / (k[j + 1][0] - k[j - 1][0]))
-  const h = k[i + 1][0] - k[i][0], u = (t - k[i][0]) / h, u2 = u * u, u3 = u2 * u
-  return (2 * u3 - 3 * u2 + 1) * k[i][1] + (u3 - 2 * u2 + u) * slope(i) * h + (-2 * u3 + 3 * u2) * k[i + 1][1] + (u3 - u2) * slope(i + 1) * h
-}
 
 /** idle moves. Head / body tracks are degrees added to the wander's targets (so the springs smooth them too); eyeBall
  *  adds to the gaze; eye multiplies the eye opening; brow adds to both brows; breath replaces the breathing. A move
@@ -339,7 +327,7 @@ export class LivelyIdle {
     P.browLY += (bt - P.browLY) * Math.min(1, dt * 10); P.browRY = P.browLY
     // attend: the smile the look back may bring, at full strength (a whole face: half of it shows both). Left for the
     // 'turn' idle (the webcam came on mid-smile: the Driver copied it over), it is taken back once, else it would stay
-    if (A) { P.smile = t >= this.att.smile && t < this.att.smile + 1.6 ? 1 : 0; this.smiling = P.smile > 0 }
+    if (A) { P.smile = this.faceFree && t >= this.att.smile && t < this.att.smile + 1.6 ? 1 : 0; this.smiling = P.smile > 0 }
     else if (this.smiling) { P.smile = 0; this.smiling = false }
   }
 

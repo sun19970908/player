@@ -21,7 +21,7 @@ avatar.webp, thumb.jpg, poster.jpg, preview.webp, variants/*.jpg   previews, not
 | `watermark`: `"LivLiv"` (the logo), any other string (the owner's corner text), or `null`; only in exports | `meta.watermark.kind` / `text` |
 | `keyforms: "keyforms.json"` | `files.keyforms` |
 | no `meta`, `files` or `requires` | |
-| `profile: {id, label, class: {…}}`; players read `class.input.facing` and `class.input.glasses` | `profile: {id, facing, glasses}` |
+| `profile: {id, label, class: {…}}`; players read `class.input.facing` and `class.input.glasses`, and `eyelids` (LivLiv Player from 0.7.3) | `profile: {id, facing, glasses, eyelids}` |
 | `tuning.hairFront`, `tuning.hairBack`, `tuning.hairSway`, `tuning.hairRest` | `tuning.hair_front`, `tuning.hair_back`, `tuning.hair_sway`, `tuning.hair_rest` |
 | `expressions[]: {id, label, key, …}`: `label` one string; ids such as `x_expr_03637e` (a hash of the label) | `{id, label: {lang: name}, hotkey}`, standard ids |
 | a layer's `texture`, `frames`, `mask`, `talk`, `brow_tex` end in `.png`; `webp: true` means "load the `.webp` beside it" | the real path |

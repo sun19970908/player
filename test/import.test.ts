@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { LIMITS, readModel } from '../src/runtime/format.ts'
-import { unzip } from '../src/zip.ts'
+import { unzip, ZIP_LIMITS } from '../src/zip.ts'
 import { detectFormat, importModel, packLivLiv } from '../src/import.ts'
 import { imageSize, PixelBudget } from '../src/import/budget.ts'
 import { normalizeLayers, pairSplitX } from '../src/import/geometry.ts'
@@ -76,6 +76,31 @@ async function makeK2dBundle(size: [number, number], layers: { name: string; pat
 }
 
 /** Build a minimal valid Adobe PSD v1 buffer with Raw or PackBits RLE layers and UTF-16BE `luni` names. */
+/** a ZIP of stored entries; `usize` may claim more than `data` holds (what the central directory says, never read) */
+function storedZip(entries: { name: string; data: Uint8Array; usize?: number }[]): Blob {
+  const enc = new TextEncoder()
+  const parts: Uint8Array[] = [], cd: Uint8Array[] = []
+  let off = 0
+  for (const e of entries) {
+    const nb = enc.encode(e.name)
+    const lh = new DataView(new ArrayBuffer(30))
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(6, 0x800, true); lh.setUint16(8, 0, true)
+    lh.setUint32(18, e.data.length, true); lh.setUint32(22, e.usize ?? e.data.length, true); lh.setUint16(26, nb.length, true)
+    const ch = new DataView(new ArrayBuffer(46))
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(8, 0x800, true); ch.setUint16(10, 0, true)
+    ch.setUint32(20, e.data.length, true); ch.setUint32(24, e.usize ?? e.data.length, true); ch.setUint16(28, nb.length, true)
+    ch.setUint32(42, off, true)
+    parts.push(new Uint8Array(lh.buffer), nb, e.data)
+    cd.push(new Uint8Array(ch.buffer), nb)
+    off += 30 + nb.length + e.data.length
+  }
+  const cdSize = cd.reduce((s, a) => s + a.length, 0)
+  const end = new DataView(new ArrayBuffer(22))
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true)
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true)
+  return new Blob([...parts, ...cd, new Uint8Array(end.buffer)] as BlobPart[])
+}
+
 function makePsd(
   width: number,
   height: number,
@@ -781,6 +806,111 @@ describe('Layered part package importer (@livliv-dev/player/import)', () => {
       assert.equal((await detectFormat(new Map(Object.entries(files)))).format, want, JSON.stringify(Object.keys(files)))
     }
   })
+  it('11. oversized 4K/8K RLE PSD streams layer-by-layer and auto-downscales to <= 2048px with fringe-free alpha', async () => {
+    // 4096 × 6144 (portrait 4K/6K) PackBits RLE PSD: would be 60+ Mpx across layers at native resolution,
+    // automatically downscales uniformly (1/3× -> 1365 × 2048) row-by-row without dark edge fringes.
+    const psd = makePsd(4096, 6144, [
+      { name: '体', left: 1024, top: 2400, w: 2048, h: 3600, rgba: [230, 210, 200, 255], rle: true },
+      { name: '顔', left: 1280, top: 800, w: 1536, h: 1700, rgba: [255, 224, 205, 255], rle: true },
+      { name: '左目', left: 2150, top: 1400, w: 320, h: 200, rgba: [40, 120, 220, 255], rle: true },
+      { name: '右目', left: 1620, top: 1400, w: 320, h: 200, rgba: [40, 120, 220, 255], rle: true },
+      { name: '口', left: 1900, top: 2020, w: 280, h: 140, rgba: [210, 90, 100, 255], rle: true },
+      { name: '前髪', left: 1200, top: 500, w: 1700, h: 1000, rgba: [80, 95, 165, 255], rle: true },
+    ])
+    const res = await importModel(psd, { imageOps: testOps })
+    assert.ok(readModel(res.modelJson))
+    assert.deepEqual(res.model.canvas, [1365, 2048])
+    assert.ok(res.report.fixesApplied.some((f) => /Downscaled 4096 × 6144 PSD to 1365 × 2048/.test(f)))
+    // Premultiplied box downsampler preserves pure layer color on interior pixels
+    const faceLayer = res.model.layers.find((l) => l.id === 'face')!
+    const faceImg = await testOps.decode(res.files.get(faceLayer.texture)!)
+    const mid = ((Math.floor(faceImg.height / 2) * faceImg.width) + Math.floor(faceImg.width / 2)) * 4
+    assert.deepEqual([...faceImg.data.slice(mid, mid + 4)], [255, 224, 205, 255])
+  })
+
+  it('12. an oversized studio project ZIP selectively skips huge raw/ and reference directories before inflating', async () => {
+    const enc = new TextEncoder()
+    const faceBytes = new Uint8Array(await makePng(256, 256, [[60, 40, 136, 140, [255, 220, 200, 255]]]).arrayBuffer())
+    const bodyBytes = new Uint8Array(await makePng(256, 256, [[70, 150, 116, 100, [200, 180, 170, 255]]]).arrayBuffer())
+    const projJson = enc.encode(JSON.stringify({
+      project_id: 'big_sayaka',
+      project_name: 'Big Sayaka',
+      width: 256,
+      height: 256,
+      layers: [
+        { id: 'face', name_jp: '顔', visible: true },
+        { id: 'body', name_jp: '体', visible: true },
+        { id: 'hidden_draft', name_jp: '下書き', visible: false },
+      ],
+    }))
+    // Simulate a 940 MiB studio project ZIP: raw/ and head_refs/ declare 300 MiB each in central directory
+    const bigZip = storedZip([
+      { name: 'project.json', data: projJson },
+      { name: 'parts/face.png', data: faceBytes },
+      { name: 'parts/body.png', data: bodyBytes },
+      { name: 'raw/face.png', data: new Uint8Array(4), usize: 300 * 2 ** 20 },
+      { name: 'raw/body.png', data: new Uint8Array(4), usize: 300 * 2 ** 20 },
+      { name: 'head_refs/sheet.png', data: new Uint8Array(4), usize: 200 * 2 ** 20 },
+      { name: 'source.png', data: new Uint8Array(4), usize: 100 * 2 ** 20 },
+    ])
+    const res = await importModel(bigZip, { imageOps: testOps })
+    assert.equal(res.format, 'sayaka')
+    assert.ok(readModel(res.modelJson))
+    assert.ok(res.model.layers.some((l) => l.id === 'face'))
+  })
+
+  it('13. high-res multi-layer PNG packages uniformly downscale via decodeSized instead of exhausting decode budget', async () => {
+    // 6 full-canvas 8192 × 8192 PNGs = 402.6 Mpx > 4 × LIMITS.texels (268.4 Mpx); with decodeSized they scale down cleanly
+    const requested: [number, number][] = []
+    const sizedOps = {
+      ...testOps,
+      async decodeSized(_blob: Blob, width: number, height: number) {
+        requested.push([width, height])
+        const data = new Uint8ClampedArray(width * height * 4)
+        // Paint a centered opaque patch so tight-crop keeps the layer
+        const x0 = Math.floor(width * 0.4), x1 = Math.floor(width * 0.6)
+        const y0 = Math.floor(height * 0.4), y1 = Math.floor(height * 0.6)
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const k = (y * width + x) * 4
+            data[k] = 255; data[k + 1] = 200; data[k + 2] = 180; data[k + 3] = 255
+          }
+        }
+        return { width, height, data }
+      },
+    }
+    const header = pngHeader(8192, 8192)
+    const ir = {
+      format: 'sayaka' as const,
+      sourceLabel: 'Project ZIP',
+      name: 'HiRes',
+      canvas: [8192, 8192] as [number, number],
+      lrConvention: 'unknown' as const,
+      landmarks: { headCenter: { x: 4096, y: 2048 } },
+      layers: Array.from({ length: 6 }, (_, i) => ({
+        id: `l${i}`, name: `l${i}`, role: 'body' as const, blob: header, zIndex: i, fullCanvas: true,
+      })),
+      warnings: [],
+    }
+    const norm = await normalizeLayers(ir, new PixelBudget(sizedOps))
+    assert.equal(requested.length, 6)
+    assert.ok(requested[0][0] < 8192 && requested[0][0] > 4000)
+    assert.equal(norm.layers.length, 6)
+    assert.ok(norm.canvas[0] < 8192 && norm.fixes.some((f) => /Scaled high-res layers/.test(f)))
+    assert.ok(ir.landmarks.headCenter!.x < 4096)
+  })
+
+  it('14. opening a lone manifest JSON without part PNGs gives an actionable folder/ZIP hint', async () => {
+    const lone = new Map<string, Blob>([
+      ['rig.json', makeJson({ canvasWidth: 512, canvasHeight: 512, parts: [{ id: 'face', src: 'parts/face.png' }] })],
+    ])
+    await assert.rejects(
+      () => importModel(lone, { imageOps: testOps }),
+      (e: unknown) => (e as { code?: string; message?: string }).code === 'missing-file'
+        && /without its part PNGs/i.test(String((e as Error).message))
+        && /folder/i.test(String((e as Error).message)),
+    )
+  })
 })
 
 describe('Untrusted packages: work and memory stay bounded', () => {
@@ -798,6 +928,75 @@ describe('Untrusted packages: work and memory stay bounded', () => {
     const psd = makePsd(8, 8, [{ name: 'a', left: 0, top: 0, w: 8, h: 8, rgba: [0, 0, 0, 0], channels: [[-1, 255], [0, 10], [1, 20], [2, 30], [0, 200], [0, 220]] }])
     const ir = await parsePsd(psd, 'x', new PixelBudget(testOps))
     assert.deepEqual([...ir.layers[0].rgba!.data.slice(0, 4)], [10, 20, 30, 255])
+  })
+
+  it('PSD: a layer wider or taller than a PSD may be is refused before anything is decoded', async () => {
+    const psd = makePsd(4096, 4096, [{ name: 'wide', left: 0, top: 0, w: 40000, h: 1, rgba: [1, 2, 3, 255] }])
+    await assert.rejects(parsePsd(psd, 'x', new PixelBudget(testOps)),
+      (e: unknown) => (e as { code?: string }).code === 'too-large' && /past what a PSD can hold/.test((e as Error).message))
+  })
+
+  it('PSD: a downsampled layer is summed one output row at a time, not in arrays the size of the layer', async () => {
+    // 3000 × 3000 on its own canvas comes out 2048 × 2048: summing the whole output at once wanted five arrays of
+    // 4 Mi entries (32 bytes a pixel past the charged RGBA); one row needs 2048 each
+    const psd = makePsd(3000, 3000, [{ name: 'body', left: 0, top: 0, w: 3000, h: 3000, rgba: [200, 100, 50, 255], rle: true }])
+    const sizes: number[] = []
+    const track = <C extends object>(C: C) => new Proxy(C, { construct(t, args, nt) { if (typeof args[0] === 'number') sizes.push(args[0]); return Reflect.construct(t as never, args, nt) } })
+    const F64 = globalThis.Float64Array, U32 = globalThis.Uint32Array
+    globalThis.Float64Array = track(F64); globalThis.Uint32Array = track(U32)
+    let ir
+    try { ir = await parsePsd(psd, 'x', new PixelBudget(testOps)) } finally { globalThis.Float64Array = F64; globalThis.Uint32Array = U32 }
+    assert.equal(ir.layers[0].rgba!.width, 2048)
+    assert.ok(Math.max(...sizes) <= 3000, `largest scratch array ${Math.max(...sizes)} entries`)
+    const d = ir.layers[0].rgba!.data, mid = (1024 * 2048 + 1024) * 4
+    assert.deepEqual([...d.slice(mid, mid + 4)], [200, 100, 50, 255])
+  })
+
+  it('PSD: a cancelled import stops between layers', async () => {
+    const psd = makePsd(64, 64, [
+      { name: 'a', left: 0, top: 0, w: 64, h: 64, rgba: [1, 2, 3, 255] },
+      { name: 'b', left: 0, top: 0, w: 64, h: 64, rgba: [4, 5, 6, 255] },
+    ])
+    const stop = new AbortController(); stop.abort()
+    await assert.rejects(parsePsd(psd, 'x', new PixelBudget(testOps), stop.signal), (e: unknown) => (e as Error).name === 'AbortError')
+  })
+
+  it('ZIP: an oversized package\'s manifests and the parts read after them share one ZIP_LIMITS.bytes', async () => {
+    // one entry claims more than a package may hold, so only what the character uses is read: eight decoy JSONs
+    // (read first, as manifests) and the part pictures each fit, together they do not
+    const was = ZIP_LIMITS.bytes
+    ZIP_LIMITS.bytes = 2 ** 20
+    try {
+      const enc = new TextEncoder(), filler = (n: number) => enc.encode(JSON.stringify({ pad: 'x'.repeat(n) }))
+      const layers = Array.from({ length: 4 }, (_, i) => ({ id: `p${i}`, visible: true }))
+      const zip = storedZip([
+        { name: 'project.json', data: enc.encode(JSON.stringify({ project_id: 'p', width: 64, height: 64, layers })) },
+        ...Array.from({ length: 8 }, (_, i) => ({ name: `notes/n${i}.json`, data: filler(80 * 1024) })),
+        ...layers.map((l) => ({ name: `parts/${l.id}.png`, data: new Uint8Array(100 * 1024) })),
+        { name: 'raw/big.png', data: new Uint8Array(4), usize: 4 * 2 ** 20 },
+      ])
+      await assert.rejects(importModel(zip, { imageOps: testOps }), (e: unknown) => (e as { code?: string }).code === 'too-large')
+    } finally { ZIP_LIMITS.bytes = was }
+  })
+
+  it('ZIP: an oversized package with a path outside itself is refused, read in part or not', async () => {
+    const zip = storedZip([
+      { name: 'project.json', data: new TextEncoder().encode(JSON.stringify({ project_id: 'p', width: 64, height: 64, layers: [] })) },
+      { name: 'raw/big.png', data: new Uint8Array(4), usize: 300 * 2 ** 20 },
+      { name: 'notes/../../escape.json', data: new Uint8Array(2) },
+    ])
+    await assert.rejects(importModel(zip, { imageOps: testOps }), /a path outside itself/)
+  })
+
+  it('ZIP: an oversized package read in part leaves the player\'s own unzip as it was', async () => {
+    // the part chosen goes through unzip() with its own checks: a stored entry whose sizes disagree is still damaged
+    const enc = new TextEncoder()
+    const zip = storedZip([
+      { name: 'project.json', data: enc.encode(JSON.stringify({ project_id: 'p', width: 64, height: 64, layers: [{ id: 'face', visible: true }] })) },
+      { name: 'parts/face.png', data: new Uint8Array(16), usize: 32 },
+      { name: 'raw/big.png', data: new Uint8Array(4), usize: 300 * 2 ** 20 },
+    ])
+    await assert.rejects(importModel(zip, { imageOps: testOps }), /damaged \(parts\/face\.png\)/)
   })
 
   it('PSD: a layer name is cut to 255 characters', async () => {
@@ -1017,7 +1216,7 @@ describe('Untrusted packages: work and memory stay bounded', () => {
       .flatMap((d) => (d.isDirectory() ? walk(`${dir}${d.name}/`) : [`${dir}${d.name}`]))
     const files = ['import.ts', ...walk('import/')].filter((f) => f.endsWith('.ts'))
     const rules: [RegExp, string[]][] = [
-      [/new Uint8ClampedArray\(|\.arrayBuffer\(\)|\.text\(\)|\bops\.(?:decode|encodePng)\(/, ['import/budget.ts']],
+      [/new Uint8ClampedArray\(|\.arrayBuffer\(\)|\.text\(\)|\bops\.(?:decode|decodeSized|encodePng)\(/, ['import/budget.ts']],
       [/new ImageData|createImageData|getImageData|createImageBitmap|OffscreenCanvas\(|createElement\('canvas'\)/, ['import/browser-ops.ts']],
     ]
     const found: string[] = []

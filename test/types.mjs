@@ -16,7 +16,7 @@ fs.rmSync(dir, { recursive: true, force: true })
 fs.mkdirSync(path.join(dir, 'node_modules', path.dirname(name)), { recursive: true })
 fs.symlinkSync(root, path.join(dir, 'node_modules', name), 'dir')
 fs.writeFileSync(path.join(dir, 'use.ts'), `
-import { LivLivError, Player, VERSION, modelFiles, packageModelJson, type TouchReaction, type ActionId, type Driver, type Fit, type Frame, type Host, type LivLivErrorCode, type LoadOptions, type LoadProgress, type ModelInfo, type PlaybackPose, type Tuning, type View } from '${name}'
+import { LivLivError, Player, VERSION, modelFiles, packageModelJson, type TouchReaction, type ActionId, type Driver, type ExpressionOptions, type Fit, type Frame, type Host, type LivLivErrorCode, type LoadOptions, type LoadProgress, type ModelInfo, type PlaybackPose, type Tuning, type View } from '${name}'
 import { preloadFaceModel, startFaceTracking, TrackingFilter, parameterRule, readTrackingProfile, TRACKING_PARAMETERS, type TrackingParameter, type TrackingProfile, type ParameterRule, type FaceTracking } from '${name}/tracking'
 import { createSpeech, startLipSync, mouthTrack, type ClipHooks, type LipSync, type MouthTrack, type MouthTrackOptions } from '${name}/voice'
 import { BODY_LIMIT, BodyPlayer, LivLivError as FromBody, type Body } from '${name}/body'
@@ -95,6 +95,12 @@ const moved: number = player.poke(point[0], point[1])
 const code: LivLivErrorCode | null = again instanceof LivLivError ? again.code : null
 const move: ActionId = 'nod'
 player.act(move)
+const wink: ActionId = 'wink'
+player.act(wink)
+player.act('flinch')
+const exprOpts: ExpressionOptions = { blink: true, speed: 1.2 }
+player.setExpression('shy', 0.8, exprOpts)
+bodyPlayer.setExpression('happy', 1, exprOpts)
 player.setAway(true)
 player.maxPixelRatio = 1
 // a frame-rate limit, on every kind of player

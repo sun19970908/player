@@ -17,7 +17,7 @@ function zip(dir) {
     const p = at ? `${at}/${e.name}` : e.name
     return e.isDirectory() ? list(p) : [p]
   }).sort()
-  const names = ['model.json', ...list().filter((f) => f !== 'model.json' && f !== 'cover.webp')]
+  const names = ['model.json', ...list().filter((f) => f !== 'model.json' && f !== 'cover.webp' && f !== 'README.md')]
   const local = [], central = []
   let at = 0
   for (const name of names) {

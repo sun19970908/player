@@ -5,12 +5,13 @@
 import type { LoadOptions } from './base'
 import { LivLivError } from './errors'
 import type { ModelInfo, Player } from './index'
-import { readModel } from './runtime/format'
+import { LIMITS, readModel } from './runtime/format'
 import { isZip, unzip, ZIP_LIMITS } from './zip'
+import { listZip, zipOf } from './import/zip-select'
 import { PixelBudget, readJson, readText } from './import/budget'
 import { browserImageOps } from './import/browser-ops'
 import { compileWithBudget } from './import/compile'
-import { checkPartLists, classifyManifestJson, detectFormat, dirOf, isK2d, isPsd, normPath } from './import/detect'
+import { baseOf, checkPartLists, classifyManifestJson, detectFormat, dirOf, isImageFile, isK2d, isPsd, normPath } from './import/detect'
 import { extractJsObjectLiteral, parseFanhhh, parseJeff, parseKumi, parseVitasid } from './import/parsers/fanhhh'
 import { parseK2d } from './import/parsers/k2d'
 import { parseKomaMixelOrZeroSdk } from './import/parsers/komarig'
@@ -210,12 +211,110 @@ async function unpackUrl(urlStr: string, options: ImportOptions): Promise<Map<st
   return files
 }
 
+const STUDIO_AUX_DIR_RE = /(?:^|\/)(?:raw|crops|head_refs|expr_refs|refs|reference|references|thumbs|thumbnails|preview|previews|history|backups?|docs)\//i
+const LOOSE_SKIP_STEM_RE = /^(?:full|source|original|master|master_front|composite|preview|thumb|thumbnail|cover|avatar|all|input|reference|ref|sheet)/i
+
+/** Unpack a ZIP archive for import. Normal archives within ZIP_LIMITS.bytes unpack in one pass; oversized studio
+ *  archives (e.g. a studio project's ZIP carrying hundreds of MiB of `raw/` or reference sheets) inspect only their
+ *  manifests first and selectively inflate just the active model layers so ZIP_LIMITS.bytes still bounds extraction. */
+async function unzipForImport(blob: Blob, signal?: AbortSignal): Promise<Map<string, Blob>> {
+  const listing = await listZip(blob, signal)
+  const entries = listing.entries
+  let totalUsize = 0
+  for (const e of entries) totalUsize += e.usize
+  if (totalUsize <= ZIP_LIMITS.bytes) return unzip(blob, signal)
+
+  // Pass 1: inflate only small manifest files (JSON / model.js) outside auxiliary studio directories
+  const manifestNames = new Set(entries
+    .filter((e) => /\.(?:json|js)$/i.test(e.name) && e.usize <= LIMITS.modelJson && !STUDIO_AUX_DIR_RE.test(normPath(e.name)))
+    .map((e) => e.name))
+  const rawManifests = await unzip(zipOf(blob, listing, manifestNames), signal)
+  const manifests = new Map<string, Blob>()
+  rawManifests.forEach((b, k) => manifests.set(normPath(k), b))
+  const det = await detectFormat(manifests)
+
+  // Map normalized paths back to raw ZIP entry names for exact selection
+  const normEntries = entries.map((e) => ({ raw: e.name, norm: normPath(e.name), lc: normPath(e.name).toLowerCase() }))
+  const byNorm = new Map<string, string>(normEntries.map((e) => [e.norm, e.raw]))
+  const keepRaw = new Set<string>()
+  const pickRef = (ref: string, baseDir: string): string | null => {
+    const clean = normPath(ref)
+    if (!clean) return null
+    const stripped = clean.replace(/^(?:public\/|assets\/|model\/)/, '')
+    for (const c of [baseDir + clean, clean, ...(stripped !== clean ? [baseDir + stripped, stripped] : [])]) {
+      const hit = byNorm.get(c)
+      if (hit) return hit
+    }
+    const lc = clean.toLowerCase(), slc = stripped.toLowerCase(), base = baseOf(lc)
+    let suffixHit: string | null = null, baseHit: string | null = null
+    for (const e of normEntries) {
+      if (e.lc === lc || e.lc.endsWith('/' + lc)) return e.raw
+      if (!suffixHit && slc && e.lc.endsWith('/' + slc)) suffixHit = e.raw
+      if (!baseHit && baseOf(e.lc) === base && !STUDIO_AUX_DIR_RE.test(e.norm)) baseHit = e.raw
+    }
+    return suffixHit ?? baseHit
+  }
+
+  if (det.entryFile) {
+    const entryRaw = byNorm.get(det.entryFile)
+    if (entryRaw) keepRaw.add(entryRaw)
+    const entryBlob = manifests.get(det.entryFile)
+    if (entryBlob) {
+      let parsed: Record<string, unknown> | null = null
+      if (det.format === 'kumi' && det.entryFile.toLowerCase().endsWith('.js')) {
+        parsed = extractJsObjectLiteral(await readText(entryBlob, LIMITS.modelJson, det.entryFile))
+      } else if (det.entryFile.toLowerCase().endsWith('.json')) {
+        try { parsed = await readJson(entryBlob, LIMITS.modelJson, det.entryFile) } catch { /* ignore */ }
+      }
+      if (parsed) {
+        checkPartLists(parsed)
+        if (det.format === 'sayaka') {
+          const rawLayers = Array.isArray(parsed.layers) ? parsed.layers : []
+          for (let i = 0; i < rawLayers.length; i++) {
+            const l = rawLayers[i] as Record<string, unknown>
+            if (!l || typeof l !== 'object' || l.visible === false || l.hidden === true) continue
+            const id = typeof l.id === 'string' ? l.id : `sayaka_${i}`
+            const hit = pickRef(`parts/${id}.png`, det.baseDir)
+              ?? pickRef(`raw/${id}.png`, det.baseDir)
+              ?? pickRef(`${id}.png`, det.baseDir)
+            if (hit) keepRaw.add(hit)
+          }
+        } else if (det.format !== 'loose' && det.format !== 'psd' && det.format !== 'k2d') {
+          for (const ref of collectAssetRefs(parsed, det.format)) {
+            const hit = pickRef(ref, det.baseDir)
+            if (hit) keepRaw.add(hit)
+          }
+        }
+      }
+    }
+  } else {
+    // No manifest: keep non-auxiliary part images only
+    for (const e of normEntries) {
+      if (!isImageFile(e.norm) || STUDIO_AUX_DIR_RE.test(e.norm)) continue
+      if (LOOSE_SKIP_STEM_RE.test(baseOf(e.norm).replace(/\.[^.]+$/, ''))) continue
+      keepRaw.add(e.raw)
+    }
+  }
+
+  if (keepRaw.size === 0) return unzip(blob, signal)
+  // the manifests inflated above count toward the same ZIP_LIMITS.bytes as the parts: the two passes together never
+  // inflate more than one package may (unzip() stops an entry at its listed size); a kept manifest is reused
+  const partNames = new Set([...keepRaw].filter((name) => !rawManifests.has(name)))
+  let total = 0
+  rawManifests.forEach((b) => { total += b.size })
+  for (const e of entries) if (partNames.has(e.name)) total += e.usize
+  if (total > ZIP_LIMITS.bytes) throw new LivLivError('too-large', `LivLiv: the package's chosen files come to ${total} bytes, more than ${ZIP_LIMITS.bytes}`)
+  const parts = await unzip(zipOf(blob, listing, partNames), signal)
+  rawManifests.forEach((b, name) => { if (keepRaw.has(name)) parts.set(name, b) })
+  return parts
+}
+
 async function unpackSource(source: ImportSource, options: ImportOptions): Promise<Map<string, Blob>> {
   if (typeof source === 'string' || source instanceof URL) {
     return unpackUrl(String(source), options)
   }
   if (source instanceof Blob) {
-    if (await isZip(source)) return unzip(source, options.signal)
+    if (await isZip(source)) return unzipForImport(source, options.signal)
     const name = ((source as File).name || ((await isK2d(source)) ? 'model.k2d' : (await isPsd(source)) ? 'model.psd' : 'model.bin'))
     return new Map([[normPath(name), source]])
   }
@@ -230,7 +329,7 @@ async function unpackSource(source: ImportSource, options: ImportOptions): Promi
   // If user dropped/picked a single container archive inside a FileList, unpack it automatically
   if (files.size === 1) {
     const [[, only]] = [...files.entries()]
-    if (await isZip(only)) return unzip(only, options.signal)
+    if (await isZip(only)) return unzipForImport(only, options.signal)
   }
   return files
 }
@@ -286,7 +385,7 @@ export async function importModel(source: ImportSource, options: ImportOptions =
   if (det.format === 'k2d' && det.entryFile) {
     ir = await parseK2d(files.get(det.entryFile)!, nameHint, px)
   } else if (det.format === 'psd' && det.entryFile) {
-    ir = await parsePsd(files.get(det.entryFile)!, nameHint, px)
+    ir = await parsePsd(files.get(det.entryFile)!, nameHint, px, options.signal)
   } else if (det.format === 'kumi' && det.entryFile) {
     const txt = await readText(files.get(det.entryFile)!, undefined, det.entryFile)
     const raw = det.entryFile.toLowerCase().endsWith('.js')
@@ -342,6 +441,13 @@ export async function importModel(source: ImportSource, options: ImportOptions =
     }
     checkPartLists(optJson)
     ir = await parseLooseFolder(files, det.baseDir, nameHint, optJson)
+  }
+
+  if (ir.layers.length === 0 && det.entryFile && det.format !== 'psd' && det.format !== 'k2d' && ![...files.keys()].some(isImageFile)) {
+    throw new LivLivError(
+      'missing-file',
+      `LivLiv import: "${det.entryFile}" was opened without its part PNGs. Drop or pick the whole folder (including parts/ or img/), or zip the folder and open the .zip.`,
+    )
   }
 
   options.onProgress?.({ step: 'compile', progress: 0.5 })

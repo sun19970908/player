@@ -185,11 +185,35 @@ not a number counts as the default.
 
 ### Expressions and actions
 
-- `setExpression(id, weight = 1): boolean`: eases over to that expression (ids from `expressions`; `null` = neutral).
-  Returns false for an id the model doesn't have.
+- `setExpression(id, weight = 1, options?): boolean`: eases over to that expression (ids from `expressions`; `null` =
+  neutral). Returns false for an id the model doesn't have. `options.speed`: how fast it eases, 1 by default (as in
+  0.7.2), 2 twice as fast, 0 at once (0.25 to 4). `options.blink`: a blink across a switch from neutral (the expression
+  comes in while the eyes are shut) or back to it, with `idle` on and no face tracking. On a LivLiv model, going from
+  one expression straight to another keeps the old face until the new one is in (at most 0.28 s), and a smile under an
+  expression (the idle's, face tracking's, `params.smile`) gives way as far as its patches are drawn.
 - `expressions[].hotkey`: the key a LivLiv model's owner suggests for that expression, `"1"` to `"9"`, when the model
   names one. VRM and PNGTuber characters have none. See [Streaming](#streaming).
 - `act(action, strength = 1)`: a short move over whatever else drives the character: `'nod'`, `'shake'`, `'tilt'`, `'hop'`, `'shy'`.
+  More moves, for a chat reply to pick from by its emotion (each plays to one side or the other at random; the head
+  turns at most 16 degrees, as the idle's own moves do):
+  happy `'perk'` (two little bobs, chin up), `'lean'` (head tilted, leaning in); shy `'fidget'` (a small sway, eyes
+  down), `'turnAway'` (the face turns aside, the eyes come back at the end); surprised `'startle'` (head back, brows
+  up), `'blinks'` (two quick blinks, then a little bob); sad `'droop'` (the head sinks with a long breath out),
+  `'downcast'` (eyes down and aside); angry `'huff'` (turns away, chin up, a look back), `'glare'` (head down, eyes up
+  from under the brows); thinking `'ponder'` (eyes up and aside, the head tilts). And for any of them: `'bounce'` (a
+  small jump; a full-body character only dips, its feet stay on the ground), `'tremble'` (a quick small shiver),
+  `'sigh'` (a breath in, the head drops with it out), `'bow'` (a shallow bow, eyes shut), `'laugh'` (head back, eyes
+  narrowed, a few giggling bobs), `'lookAway'` (the eyes and a little of the head aside), `'approach'` (comes a little
+  closer: the picture grows at most 6 %, and the top of the character stays in view: a character whose feet show grows
+  only as far as the room above its head, one cut off at the bottom moves down instead), `'stepBack'` (draws back: it shrinks, the head back, brows up), `'squint'` (a
+  narrowed look), `'closeEyes'` (eyes shut a moment). And five with a face of their own: `'wink'` (one eye shut, the
+  head tilted), `'smug'` (one brow up, the eyes half-lidded, the chin up), `'skeptical'` (uneven brows, a side glance),
+  `'gasp'` (brows high, a small round mouth), `'flinch'` (eyes squeezed shut, a recoil); gasp's and flinch's mouth only
+  while the character is not talking. A weaker `strength` makes the move smaller, never its blinks or
+  shut eyes half-shut. An expression is a whole face with its own eyes: over one, a move's eyes (`'squint'`,
+  `'closeEyes'`, a bow's or a laugh's) show next to nothing; the five with a face of their own fade a LivLiv model's
+  expression out for the moment, so theirs show. A keyed move's gaze goes as far as the idle's own (an
+  ellipse, 0.78 aside, 0.55 up or down) on top of where the eyes already look; a look already further is not pulled in.
 - `setAway(on)`: dozes (eyes closed, head down, a slow breath, expressions hidden), easing in, until `setAway(false)`.
 - `lookAt(x, y)`: looks toward a point, each -1..1 from the canvas center (y up), and keeps looking there instead
   of following the pointer; `lookAt(null)` goes back to the pointer. Needs `idle`.
@@ -431,7 +455,7 @@ has no switch to hide it. A package without it is exported from a paid plan.
 ## Streaming
 
 The player has no hotkeys of its own. To stream a character, with hotkeys and an OBS output, use
-[VTuber Stage](https://github.com/livliv-dev/vtuber-stage), which is built on this player. A page that wants keys of
+[LivLiv Stage](https://github.com/livliv-dev/stage), which is built on this player. A page that wants keys of
 its own can pair `expressions[].hotkey` with `setExpression()`.
 
 ## Lip sync: `@livliv-dev/player/voice`
@@ -861,10 +885,11 @@ output.pause()                                     // another player with the sa
 output.renderPose(frames[i], 1 / 30, [1080, 1920])
 ```
 
-A `PlaybackPose` is `{ params, move, expr, view, toggles? }`: the final params (the idle motion, drivers, actions and the
-response profile done), the picture's `move` (`x`, `y` shares of the canvas, y up, and a scale `s`, with actions and
-the talking bob in it), each expression's weight as shown (0..1) and the view. It is a copy, safe to keep or send as
-JSON.
+A `PlaybackPose` is `{ params, move, expr, view, toggles?, actionScale? }`: the final params (the idle motion, drivers,
+actions and the response profile done), the picture's `move` (`x`, `y` shares of the canvas, y up, and a scale `s`, with
+actions and the talking bob in it), each expression's weight as shown (0..1) and the view. `actionScale` is the share
+of `s` an action asked for (`'approach'`, `'stepBack'`; missing means 1), so a replay keeps the top of the character in
+view as the live frame did. It is a copy, safe to keep or send as JSON.
 
 `renderPose()` runs no idle motion, driver, action or profile: the pose is drawn as it was, kept in the params' ranges.
 `dt` (seconds) moves the hair and the other springs on, so frames drawn one after another swing as they did live.

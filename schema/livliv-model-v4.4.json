@@ -1,0 +1,569 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://livliv.ai/schema/livliv-model-v4.4.json",
+  "$comment": "Format 4.4 (FORMAT.md). The $id is where it will be published. This schema covers model.json; the rules it cannot express (unique ids, references that resolve, files present, image sizes) are FORMAT.md §8.",
+  "title": "LivLiv model package, format 4.4: model.json",
+  "type": "object",
+  "required": ["format", "version", "name", "meta", "canvas", "anchors", "layers"],
+  "if": { "properties": { "anchors": { "type": "object", "required": ["body"] } }, "required": ["anchors"] },
+  "then": { "required": ["requires"], "properties": { "requires": { "type": "array", "contains": { "const": "full_body" } } } },
+  "properties": {
+    "format": { "const": "livliv-model", "description": "The format. Packages before format 4 say livemaker-puppet (FORMAT-v3.md)." },
+    "version": { "const": 4, "description": "The major version. It changes only when a field changes meaning, is removed, or the structure changes (FORMAT.md §9)." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "The character's name." },
+    "meta": { "$ref": "#/$defs/meta" },
+    "requires": {
+      "type": "array", "uniqueItems": true, "default": [],
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
+      "description": "Features a reader must have to draw this model right. A reader lacking one refuses the model and names it, rather than drawing it wrong. Defined: full_body (4.1: anchors.body, FORMAT.md §5), toggles (4.3: a model that must not be drawn by a reader without toggle slots)."
+    },
+    "files": { "$ref": "#/$defs/files" },
+    "canvas": {
+      "type": "array", "prefixItems": [{ "type": "integer", "minimum": 16, "maximum": 8192 }, { "type": "integer", "minimum": 16, "maximum": 8192 }],
+      "items": false, "minItems": 2, "description": "[width, height] of the drawing in pixels. All coordinates are in this space: origin top left, y down."
+    },
+    "profile": { "$ref": "#/$defs/profile" },
+    "rig": { "$ref": "#/$defs/rig" },
+    "tuning": { "$ref": "#/$defs/tuning" },
+    "brow_style": { "$ref": "#/$defs/browStyle" },
+    "anchors": { "$ref": "#/$defs/anchors" },
+    "expressions": {
+      "type": "array", "maxItems": 64, "default": [],
+      "items": { "$ref": "#/$defs/expression" },
+      "description": "The expressions, in the order a UI lists them."
+    },
+    "toggles": {
+      "type": "array", "maxItems": 64, "default": [],
+      "items": { "$ref": "#/$defs/toggle" },
+      "description": "4.3: parts the viewer switches on and off (a hat, glasses, another eye highlight), apart from the expressions: each a slot its layers name in layer.toggle."
+    },
+    "layers": {
+      "type": "array", "minItems": 1, "maxItems": 512,
+      "items": { "$ref": "#/$defs/layer" },
+      "description": "The layers, in drawing order (bottom first)."
+    }
+  },
+  "patternProperties": { "^x-": { "description": "Extensions. Readers ignore x- fields they do not know." } },
+  "additionalProperties": false,
+
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+    "expressionId": {
+      "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "An expression id. Standard ids (smile, shy, angry, sad ... FORMAT.md Appendix A) mean the same on every model; writers start any other id with x_ (the model's own)."
+    },
+    "path": {
+      "type": "string", "maxLength": 128,
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+      "description": "A path in the package, relative to model.json: /, no leading /, no .. segment, no scheme or drive letter."
+    },
+    "image": {
+      "type": "string", "maxLength": 128,
+      "pattern": "^textures/[A-Za-z0-9_][A-Za-z0-9_.-]*\\.(?:webp|png)$",
+      "description": "A layer image under textures/. The extension is the file's real type."
+    },
+    "box": {
+      "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "items": false, "minItems": 4, "description": "[x0, y0, x1, y1] in canvas pixels."
+    },
+    "point": {
+      "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false, "minItems": 2,
+      "description": "[x, y] in canvas pixels."
+    },
+    "springs": {
+      "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }, { "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "items": false, "minItems": 5, "description": "A spring chain: [k1, c1, gain, k2, c2]."
+    },
+    "label": {
+      "type": "object", "minProperties": 1, "maxProperties": 12,
+      "propertyNames": { "pattern": "^(?:und|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$" },
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 48 },
+      "description": "Names by language: BCP 47 tags (zh, zh-Hant, en, ja ...), und for unknown. Readers pick the UI language's tag, its script, its language, then en, zh, any, and finally the id."
+    },
+
+    "meta": {
+      "type": "object", "required": ["generator"],
+      "properties": {
+        "generator": {
+          "type": "object", "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 48, "description": "The tool that wrote the package, e.g. livliv.ai." },
+            "build": { "type": "string", "maxLength": 40, "description": "The tool's build, for troubleshooting. Readers must not change behaviour on it." }
+          },
+          "additionalProperties": false
+        },
+        "created": { "type": "string", "format": "date-time", "description": "When the package was written (UTC)." },
+        "author": {
+          "type": "object", "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 48, "description": "The credit the character's owner chose to show. Never an account id or an email address." },
+            "url": { "type": "string", "format": "uri", "maxLength": 200 }
+          },
+          "additionalProperties": false
+        },
+        "license": {
+          "type": "object", "required": ["id"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 80, "description": "An SPDX licence identifier or expression, or LicenseRef-... for other terms." },
+            "url": { "type": "string", "format": "uri", "maxLength": 200, "description": "Where the full terms are." },
+            "text": { "type": "string", "maxLength": 4000, "description": "The terms, or a summary, for offline readers." }
+          },
+          "additionalProperties": false,
+          "description": "The terms the package comes under. Without it nothing is granted."
+        },
+        "watermark": {
+          "type": "object", "required": ["kind"],
+          "properties": {
+            "kind": {
+              "enum": ["livliv", "text", "none"],
+              "description": "livliv: the player draws the LivLiv logo over its output; text: it draws `text` in the corner (the owner's own mark); none: nothing."
+            },
+            "text": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "center": {
+              "type": "boolean", "default": true,
+              "description": "livliv only: false draws the logo in the corner alone, without the light one over the character (FORMAT.md §3). A player that does not know it draws both."
+            }
+          },
+          "allOf": [
+            { "if": { "properties": { "kind": { "const": "text" } } }, "then": { "required": ["text"] } },
+            { "if": { "properties": { "kind": { "enum": ["livliv", "none"] } } }, "then": { "not": { "required": ["text"] } } },
+            { "if": { "properties": { "kind": { "enum": ["text", "none"] } } }, "then": { "not": { "required": ["center"] } } }
+          ],
+          "additionalProperties": false,
+          "description": "The mark the package asks the player to draw: a condition of the licence, not copy protection (FORMAT.md §3). Missing: none."
+        }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "files": {
+      "type": "object",
+      "description": "The optional files, by what they are for. A listed file must be in the package; readers do not look for files that are not listed. Layer images are named by the layers, not here.",
+      "properties": {
+        "keyforms": { "$ref": "#/$defs/path", "description": "Head-turn key poses (livliv-keyforms-v1.json). Without them the character plays on the rig alone." },
+        "avatar": { "$ref": "#/$defs/path", "description": "A small square picture (about 96 px) for round buttons." },
+        "cover": { "$ref": "#/$defs/path", "description": "The character at rest on a transparent background, for lists and previews." },
+        "preview": { "$ref": "#/$defs/path", "description": "A few seconds of animation (animated WebP)." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "profile": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "The drawing's kind: anime_half, chibi, mascot, painterly. An unknown kind is treated as a generic character."
+        },
+        "facing": { "enum": ["front", "three_quarter", "side", "back"], "description": "How the face is turned. Missing: unknown." },
+        "glasses": { "type": "boolean", "description": "The character wears glasses." },
+        "eyelids": {
+          "enum": ["any", "open_shut"],
+          "description": "4.4: how far the eyelids may be drawn. open_shut: the drawing has an open eye and a shut one only, so a reader draws each eye wide open or shut, never half-closed (where a half-closed lid would uncover skin the drawing does not have). Missing or any: any openness."
+        }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "tuning": {
+      "type": "object",
+      "description": "The owner's feel settings, each a factor (1 = default).",
+      "properties": {
+        "turn": { "type": "number", "minimum": 0, "maximum": 10 },
+        "nod": { "type": "number", "minimum": 0, "maximum": 10 },
+        "hair": { "type": "number", "minimum": 0, "maximum": 10 },
+        "hair_front": { "type": "number", "minimum": 0, "maximum": 10 },
+        "hair_back": { "type": "number", "minimum": 0, "maximum": 10 },
+        "hair_sway": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: how far long hair swings sideways below the shoulders, times hair_back (or hair); 0 off." },
+        "hair_rest": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: the share of the head's motion that long hair lying on the body below the neck gives up to the body's, 0-1 (more counts as 1); 0 off, missing 1." },
+        "blink": { "type": "number", "minimum": 0, "maximum": 10 },
+        "expr": { "type": "number", "minimum": 0, "maximum": 10 },
+        "mouth": { "type": "number", "minimum": 0, "maximum": 10 },
+        "breath": { "type": "number", "minimum": 0, "maximum": 10 },
+        "gaze": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: the share of the iris's travel the eyes use; 1 and above is all of it." },
+        "fringe": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: how far the bangs stand off the face, their depth times this; 0 lies on the face. Readers draw it at most about twice the usual distance (FORMAT.md §5)." },
+        "parts": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the soft parts' motion (rig.parts), a factor; more than 2 counts as 2; 0 off, the picture as without them." },
+        "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
+        "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
+        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." },
+        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the eyelashes' small bounce at the end of a blink, on a model with lid curves. Missing or 0 off; 1 the designed strength, at most 1.5 (more counts as 1.5)." },
+        "shading": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: light and shade as the head and body turn: a gloss gliding over the bangs, shade on the far cheek and the far side of the body, a little depth in the eye sockets. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "bangs_shadow": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the bangs' soft shadow on the forehead. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "relief": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: depth as the head turns: the face's (nose, cheeks, eye sockets; glasses stand off it; none on a model with keyforms, which draw the turn themselves) and the shoulders' twist. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "full_body_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: a full-body model's hem waves and flares (a skirt layer of its own drapes) and its waist leans into a turn. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "hair_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the hair's left and right sides move on their own, with a wave along the strands. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "talk_coupling": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: eyes, brows and cheeks move a little with the mouth while talking and smiling. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "eye_jelly": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the eyes' give when the head moves fast. Missing or 0 off; 1 the designed strength, at most 1.5." },
+        "eye_shine": { "enum": [0, 1], "description": "4.3: a switch, 1 on: the eye highlights (shine_* layers) follow the gaze, twinkle and stay on the iris through a half-blink, on a model without hair chains too. Missing or 0 off." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "browStyle": {
+      "type": "object",
+      "description": "4.3: how the neutral brows are drawn: their opacity where they cross the bangs, and a bend at their inner end, middle and outer end (-1 to 1 each).",
+      "properties": {
+        "over_bangs_alpha": { "type": "number", "minimum": 0, "maximum": 1 },
+        "curve": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 3
+        }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "anchors": {
+      "type": "object", "required": ["head", "face", "neck_y", "top_y", "bottom_y", "hair_root_y"],
+      "properties": {
+        "head": {
+          "type": "object", "required": ["cx", "cy", "rx", "ry"],
+          "properties": { "cx": { "type": "number" }, "cy": { "type": "number" }, "rx": { "type": "number", "exclusiveMinimum": 0 }, "ry": { "type": "number", "exclusiveMinimum": 0 } },
+          "additionalProperties": false, "description": "The head ellipse: centre and radii."
+        },
+        "face": { "$ref": "#/$defs/box", "description": "The face." },
+        "neck_y": { "type": "number", "description": "Where the head meets the neck." },
+        "top_y": { "type": "number", "description": "The drawing's first row." },
+        "bottom_y": { "type": "number", "description": "The drawing's last row; at the canvas's bottom edge the picture is cut there." },
+        "collar_y": { "type": "number", "description": "The top of a collar or choker." },
+        "hair_root_y": { "type": "number", "description": "The hairline." },
+        "eyes": { "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/box" }, "description": "The eyes' boxes, image-left first." },
+        "brows": { "type": "array", "maxItems": 2, "items": { "oneOf": [{ "$ref": "#/$defs/box" }, { "type": "null" }] }, "description": "The brows' boxes; null: not found." },
+        "brow_lines": {
+          "type": "array", "maxItems": 2,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object", "required": ["x", "bottom", "lid"],
+                "properties": {
+                  "x": { "type": "array", "items": { "type": "number" }, "minItems": 2 },
+                  "bottom": { "type": "array", "items": { "type": "number" }, "minItems": 2 },
+                  "lid": { "type": "array", "items": { "type": "number" }, "minItems": 2 },
+                  "cap": { "type": "array", "items": { "type": "number" }, "minItems": 2 }
+                },
+                "additionalProperties": false
+              },
+              { "type": "null" }
+            ]
+          },
+          "description": "Per brow, sampled at x: its lower edge, the lid line and (optional) how far it may move under opaque bangs. Equal lengths."
+        },
+        "jaw": {
+          "type": "object", "required": ["top", "chin"],
+          "properties": {
+            "top": { "type": "number" }, "chin": { "type": "number" },
+            "half": { "type": "number" }, "open": { "type": "number" }, "round": { "type": "number" }, "wide": { "type": "number" }
+          },
+          "additionalProperties": false, "description": "The jaw: where it starts moving, the chin, and how far it drops at each mouth frame (px)."
+        },
+        "chest": {
+          "type": "object", "required": ["cx", "cy", "rx", "ry"],
+          "properties": { "cx": { "type": "number" }, "cy": { "type": "number" }, "rx": { "type": "number" }, "ry": { "type": "number" } },
+          "additionalProperties": false, "description": "The chest ellipse, where breathing and the chest spring act."
+        },
+        "frame": { "$ref": "#/$defs/box", "description": "Full-body characters (4.1): the head-and-chest window a player shows by default, as a half-body character fills its canvas. It may reach past the canvas's edges." },
+        "body": {
+          "type": "object", "required": ["hip_l", "hip_r", "ankle_l", "ankle_r", "ground_y"],
+          "properties": {
+            "hip_l": { "$ref": "#/$defs/bodyPoint" }, "hip_r": { "$ref": "#/$defs/bodyPoint" },
+            "ankle_l": { "$ref": "#/$defs/bodyPoint" }, "ankle_r": { "$ref": "#/$defs/bodyPoint" },
+            "knee_l": { "$ref": "#/$defs/bodyPoint" }, "knee_r": { "$ref": "#/$defs/bodyPoint" },
+            "shoulder_l": { "$ref": "#/$defs/bodyPoint" }, "shoulder_r": { "$ref": "#/$defs/bodyPoint" },
+            "elbow_l": { "$ref": "#/$defs/bodyPoint" }, "elbow_r": { "$ref": "#/$defs/bodyPoint" },
+            "wrist_l": { "$ref": "#/$defs/bodyPoint" }, "wrist_r": { "$ref": "#/$defs/bodyPoint" },
+            "neck": { "$ref": "#/$defs/bodyPoint" },
+            "ground_y": { "type": "number", "description": "The ground line the soles stand on." },
+            "conf": { "type": "number", "minimum": 0, "maximum": 1, "description": "How sure the pose estimate is overall; a player does not read it." },
+            "hem_y": { "type": "number", "description": "Where a skirt or a coat ends; missing: nothing hangs." },
+            "hem_x": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false, "minItems": 2, "description": "The hem's left and right ends at hem_y." }
+          },
+          "patternProperties": { "^x-": {} },
+          "additionalProperties": false,
+          "description": "Full-body characters (4.1): the body's points as [x, y, confidence] (_r is the character's right, on the viewer's left), its ground line and its hem. With it the model needs anchors.frame and lists full_body in requires."
+        },
+        "hair_bottom_y": { "type": "number", "description": "Full-body characters (4.1): the lowest row of the hair, where long hair swings with its full weight." }
+      },
+      "dependentRequired": { "body": ["frame"] },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "bodyPoint": {
+      "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }, { "type": "number", "minimum": 0, "maximum": 1 }], "items": false, "minItems": 3,
+      "description": "[x, y, confidence] in canvas pixels, the confidence 0..1."
+    },
+
+    "chain": {
+      "type": "object", "required": ["id", "points", "k", "damp", "drive", "hang", "wind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "attach": { "enum": ["head", "body"], "description": "What the root moves with (default head)." },
+        "depth": { "type": "number" },
+        "points": { "type": "array", "minItems": 2, "maxItems": 32, "items": { "$ref": "#/$defs/point" }, "description": "The rope's points, root first." },
+        "k": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false, "minItems": 2 },
+        "damp": { "type": "number" }, "drive": { "type": "number" }, "hang": { "type": "number" },
+        "wind": { "type": "number" }, "freq": { "type": "number" }, "limit": { "type": "number" },
+        "sigma": { "type": "number" }, "reach": { "type": "number" },
+        "bias": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Degrees the chain bends at a full expression, by expression id." }
+      },
+      "additionalProperties": false
+    },
+
+    "part": {
+      "type": "object", "required": ["kind", "id"],
+      "description": "A soft part (4.3, FORMAT.md Appendix E): kind ear, cheek or mass, or a writer's own kind starting x_, which readers skip. Ids are unique across the kinds.",
+      "properties": {
+        "kind": { "anyOf": [{ "enum": ["ear", "cheek", "mass"] }, { "type": "string", "pattern": "^x_[a-z0-9_]{1,31}$" }] },
+        "id": { "$ref": "#/$defs/id" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "ear" } } }, "then": { "$ref": "#/$defs/ear" } },
+        { "if": { "properties": { "kind": { "const": "cheek" } } }, "then": { "$ref": "#/$defs/cheek" } },
+        { "if": { "properties": { "kind": { "const": "mass" } } }, "then": { "$ref": "#/$defs/mass" } }
+      ]
+    },
+    "partNeeds": { "type": "array", "maxItems": 16, "items": { "type": "string" }, "description": "The fields this part needs a reader to know: a reader that does not know one skips the part (FORMAT.md E.5)." },
+    "partCuts": {
+      "type": "array", "maxItems": 4, "description": "Cuts across an axis, multiplied: along it the weight rises smoothly from 0 at `from` to 1 at `to` (FORMAT.md E.4).",
+      "items": {
+        "type": "object", "required": ["axis", "from", "to"],
+        "properties": { "axis": { "enum": ["x", "y"] }, "from": { "type": "number" }, "to": { "type": "number" } },
+        "additionalProperties": false
+      }
+    },
+    "partPins": {
+      "type": "array", "maxItems": 8, "description": "Lines that keep still, multiplied: the weight is 0 within `near` of the line, 1 past `far` (more than near), smooth between (FORMAT.md E.4).",
+      "items": {
+        "type": "object", "required": ["line", "near", "far"],
+        "properties": {
+          "line": { "type": "array", "minItems": 2, "maxItems": 16, "items": { "$ref": "#/$defs/point" } },
+          "near": { "type": "number", "minimum": 0 }, "far": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "partMask": {
+      "type": "object", "required": ["origin", "step", "size", "data"],
+      "description": "A grid of how much each place may move, multiplied: size[0] x size[1] points (at most 16384) `step` px apart from `origin`, row by row from the top, one byte each (0-255 for 0-1) in standard base64 with = padding; bilinear between points, its edge outside (FORMAT.md E.4).",
+      "properties": {
+        "origin": { "$ref": "#/$defs/point" },
+        "step": { "type": "number", "minimum": 2, "maximum": 64 },
+        "size": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "minimum": 1 }], "items": false, "minItems": 2 },
+        "data": { "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" }
+      },
+      "additionalProperties": false
+    },
+    "partAvoid": { "type": "array", "items": { "enum": ["head", "body", "hair_back", "hair_side", "hair_front", "hair_inner"] }, "uniqueItems": true, "description": "Layer groups this part leaves where they are (FORMAT.md E.4)." },
+    "halves": { "type": "array", "prefixItems": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "number", "exclusiveMinimum": 0 }], "items": false, "minItems": 2, "description": "Two lengths above 0 (px)." },
+
+    "ear": {
+      "type": "object", "required": ["kind", "id", "spine", "width"],
+      "description": "A soft part of kind ear (4.3, FORMAT.md Appendix E): an upright animal ear, a band along its spine that turns about its root. A missing number takes the default given here.",
+      "properties": {
+        "kind": { "const": "ear" },
+        "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
+        "spine": { "type": "array", "minItems": 2, "maxItems": 16, "items": { "$ref": "#/$defs/point" }, "description": "From the root (where the ear meets the head) toward the tip." },
+        "width": { "type": "array", "prefixItems": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "number", "exclusiveMinimum": 0 }], "items": false, "minItems": 2, "description": "Half the band's width across the spine at the root and at the tip (px); all of the ear, its outline too, inside it." },
+        "feather": { "type": "number", "minimum": 0, "maximum": 2, "default": 0.35, "description": "The soft edge past the width, a share of width[0]." },
+        "bend": { "type": "number", "minimum": 0.05, "maximum": 1, "default": 1, "description": "The share of the spine over which the weight rises to 1; less turns the upper ear stiffly and bends only its base." },
+        "hz": { "type": "number", "minimum": 0.5, "maximum": 20, "default": 5, "description": "The spring's frequency." },
+        "damp": { "type": "number", "minimum": 0, "maximum": 2, "default": 0.5, "description": "The spring's damping ratio." },
+        "drive": { "type": "number", "minimum": 0, "maximum": 20, "default": 4, "description": "How far the root's acceleration throws it (1: a free pendulum of its length)." },
+        "max_angle": { "type": "number", "minimum": 0, "maximum": 45, "default": 12, "description": "The most it turns either way (degrees)." },
+        "hang": { "type": "number", "minimum": 0, "maximum": 1, "default": 0, "description": "How much it keeps hanging as the head rolls." },
+        "twitch": { "type": "number", "minimum": 0, "maximum": 30, "default": 7, "description": "A twitch's peak (degrees, outward); 0 never." },
+        "twitch_every": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 1, "maximum": 120 }, { "type": "number", "minimum": 1, "maximum": 120 }], "items": false, "minItems": 2, "default": [5, 10], "description": "Seconds between twitches, drawn evenly from this range (the first not above the second)." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "cheek": {
+      "type": "object", "required": ["kind", "id", "center", "radius"],
+      "description": "A soft part of kind cheek (4.3, FORMAT.md Appendix E.2): an ellipse a pointer presses and pulls, which springs back. A missing number takes the default given here.",
+      "properties": {
+        "kind": { "const": "cheek" },
+        "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
+        "center": { "$ref": "#/$defs/point" },
+        "radius": { "$ref": "#/$defs/halves" },
+        "core": { "type": "number", "minimum": 0.05, "maximum": 0.95, "default": 0.4, "description": "The share of the radii at full weight; the weight falls smoothly to 0 at the ellipse." },
+        "hz": { "type": "number", "minimum": 0.5, "maximum": 20, "default": 5, "description": "The spring it comes back on, let go: its frequency." },
+        "damp": { "type": "number", "minimum": 0.05, "maximum": 2, "default": 0.3, "description": "The spring's damping ratio." },
+        "reach": { "type": "number", "exclusiveMinimum": 0, "description": "How far a drag pulls it (px, a soft limit); missing, 0.16 x radius[0]." },
+        "inward": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.4, "description": "The share of reach it may be pushed toward the face's middle." },
+        "press": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.45, "description": "A press's dent: its depth." },
+        "squish": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "How far a press pushes the whole of it in, a share of reach." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "mass": {
+      "type": "object", "required": ["kind", "id", "lobes", "max"],
+      "description": "A soft part of kind mass (4.3, FORMAT.md Appendix E.3): one or two lobes, each moving whole as the body moves, the give in a band round them. Lengths are model px. A missing number takes the default given here; head, breath and talk are 0 when missing, at most a share of the canvas's longer side.",
+      "properties": {
+        "kind": { "const": "mass" },
+        "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
+        "lobes": {
+          "type": "array", "minItems": 1, "maxItems": 2, "description": "Each lobe at full weight; two are taken left first (by center[0]), the second on the pair's spring.",
+          "items": { "type": "object", "required": ["center", "radius"], "properties": { "center": { "$ref": "#/$defs/point" }, "radius": { "$ref": "#/$defs/halves" } }, "additionalProperties": false }
+        },
+        "band": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0.2, "maximum": 3 }, { "type": "number", "minimum": 0.2, "maximum": 3 }, { "type": "number", "minimum": 0.2, "maximum": 3 }], "items": false, "minItems": 3, "default": [1.2, 0.9, 0.9], "description": "The band past a lobe up, to the sides and down, in its radii: the weight falls smoothly to 0 across it." },
+        "hz": { "type": "number", "minimum": 0.5, "maximum": 6, "default": 2, "description": "The first lobe's spring: its frequency." },
+        "damp": { "type": "number", "minimum": 0.05, "maximum": 1.5, "default": 0.3, "description": "The springs' damping ratio." },
+        "pair": {
+          "type": "object", "description": "The second lobe: its spring's frequency, a share of the first's, under the same forces; its travel shown as max tanh(gain x / max).",
+          "properties": { "hz": { "type": "number", "minimum": 0.7, "maximum": 1, "default": 0.92 }, "gain": { "type": "number", "minimum": 0.5, "maximum": 1, "default": 0.9 } },
+          "additionalProperties": false
+        },
+        "swing": { "type": "number", "minimum": 0, "maximum": 0.5, "default": 0.12, "description": "How much more the lower part of a lobe travels than its top." },
+        "squash": { "type": "number", "minimum": 0, "maximum": 0.5, "default": 0.15, "description": "How much it narrows as it drops and widens as it lifts." },
+        "drive": { "type": "number", "minimum": 0, "maximum": 3, "default": 0.5, "description": "How far the body's acceleration at it throws it." },
+        "side": { "type": "number", "minimum": 0, "maximum": 1.5, "default": 1, "description": "The share of that sideways." },
+        "lag": { "type": "number", "minimum": 0, "maximum": 0.3, "default": 0.05, "description": "How far it trails the body (s)." },
+        "head": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0 }, { "type": "number", "minimum": 0 }, { "type": "number", "minimum": 0 }], "items": false, "minItems": 3, "description": "The head's turn, nod and roll taken as the body's motion at it (px a degree), each at most a fiftieth of the canvas's longer side." },
+        "breath": { "type": "number", "minimum": 0, "description": "How far it rises at a full breath (px), at most a fiftieth of the canvas's longer side." },
+        "talk": { "type": "number", "minimum": 0, "description": "A push down as the mouth opens (px per opening a second), at most half the canvas's longer side." },
+        "max": { "type": "number", "exclusiveMinimum": 0, "description": "The most it moves (px, a soft limit: shown as max tanh(x / max))." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "rig": {
+      "type": "object",
+      "description": "Rig settings (FORMAT.md Appendix C). A missing one takes the reference player's default, given here.",
+      "properties": {
+        "yaw": { "type": "number", "default": 0.27 },
+        "pitch": { "type": "number", "default": 0.22 },
+        "roll": { "type": "number", "default": 0.5 },
+        "bulge": { "type": "number", "default": 0.6 },
+        "bulge_shape": { "type": "number" },
+        "bulge_extent": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 5 },
+        "drift": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false, "minItems": 2 },
+        "hair": {
+          "type": "object",
+          "properties": { "front": { "$ref": "#/$defs/springs" }, "back": { "$ref": "#/$defs/springs" }, "side": { "$ref": "#/$defs/springs" } },
+          "additionalProperties": false
+        },
+        "hair_limit": { "type": "number", "default": 0.25 },
+        "hair_drive": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "wind": { "type": "number", "default": 1 },
+        "breath": { "type": "number", "default": 1 },
+        "sway": { "type": "number", "default": 1 },
+        "brow": { "type": "number", "default": 0.06 },
+        "pitch_ease": { "type": "number" },
+        "body": {
+          "type": "object",
+          "properties": {
+            "yaw": { "type": "number", "default": 0.35 }, "roll": { "type": "number", "default": 0.3 },
+            "breath": { "type": "number", "default": 1 }, "bust": { "type": "number", "default": 0 }
+          },
+          "additionalProperties": false
+        },
+        "neck": {
+          "type": "object", "required": ["twist"],
+          "properties": { "twist": { "type": "number" }, "reach": { "type": "number" } },
+          "additionalProperties": false
+        },
+        "jaw": { "type": "number" },
+        "lattice": { "type": "integer", "minimum": 6, "maximum": 256, "description": "The mesh lattice's cell (px). Missing: max(6, round(max(width, height) / 128)). A full-body character keeps its head-and-chest density on its tall canvas with it (4.1)." },
+        "chains": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/chain" } },
+        "parts": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/part" }, "description": "4.3: soft parts, regions that move on their own without changing an image (FORMAT.md Appendix E). Readers skip a kind they do not know." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "expression": {
+      "type": "object", "required": ["id", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/expressionId" },
+        "label": { "$ref": "#/$defs/label" },
+        "hotkey": { "type": "string", "pattern": "^[1-9]$", "description": "The owner's suggested hotkey; apps may assign their own." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "toggle": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "group": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "At most one slot of a group is on: switching one on switches the others off." },
+        "default": { "type": "boolean", "default": true, "description": "On when the model loads (the first of a group that says so)." },
+        "label": { "$ref": "#/$defs/label" },
+        "hotkey": { "type": "string", "pattern": "^[1-9]$", "description": "Suggested hotkey; apps may assign their own." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "layer": {
+      "type": "object", "required": ["id", "texture", "x", "y", "w", "h", "group"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/label" },
+        "texture": { "$ref": "#/$defs/image" },
+        "frames": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/image" }, "description": "The mouth's frames, one per entry of visemes." },
+        "visemes": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "enum": ["closed", "half", "open", "round", "wide", "shut"] }, "description": "Which mouth shape each frame is. Required with frames." },
+        "mask": { "$ref": "#/$defs/image", "description": "A mask (the eye whites). Must be lossless." },
+        "talk": { "$ref": "#/$defs/image", "description": "The expression as drawn while talking (without its own mouth)." },
+        "brow_tex": { "$ref": "#/$defs/image", "description": "The brows this expression drew, drawn over the bangs." },
+        "x": { "type": "integer" }, "y": { "type": "integer" },
+        "w": { "type": "integer", "minimum": 1, "maximum": 8192 }, "h": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "group": { "enum": ["head", "body", "hair_back", "hair_side", "hair_front", "hair_inner"], "description": "What the layer moves with. Readers refuse a group they do not know." },
+        "depth": { "type": "number", "default": 0, "description": "Parallax on a head turn: front hair positive, back hair negative." },
+        "role": {
+          "type": "string", "pattern": "^[a-z][A-Za-z0-9_]{0,31}$",
+          "description": "What the player does with the layer (FORMAT.md Appendix B): expr expr_brows lid_L lid_R eye_L eye_R iris_L iris_R shine_L shine_R mouth neck_shadow blush glasses skirt hole edge edge_wide; L and R are the image's left and right. An unknown role is drawn as a plain layer."
+        },
+        "expression": { "$ref": "#/$defs/expressionId", "description": "For roles expr and expr_brows: the expression the layer belongs to." },
+        "pivot": { "$ref": "#/$defs/point" },
+        "clip": { "$ref": "#/$defs/id", "description": "The layer that clips this one (an iris by its eye)." },
+        "range": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false, "minItems": 2, "description": "How far an iris moves, horizontally and vertically (px)." },
+        "brows": { "const": "redrawn", "description": "This expression drew its own brows: the neutral brows layer fades out with it." },
+        "bones": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "The rig.chains that bend this layer." },
+        "rigid": { "$ref": "#/$defs/point", "description": "The point the whole layer hangs from, moving as the head does there." },
+        "blush": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "A blush layer's opacity, weighted by expressions." },
+        "show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Shown only with these expressions (weights). A toggle layer carries { \"x_toggle\": 1 } here: a reader before 4.3 then never draws it (no expression has that id), where it would draw every variant at once; a 4.3 reader leaves it out." },
+        "hide": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Faded out by these expressions (weights)." },
+        "toggle": { "type": "string", "pattern": "^!?[A-Za-z0-9_-]{1,64}$", "description": "4.3: the slot of toggles it belongs to: shown while it is on, or with a leading ! while it is off. A slot toggles does not declare is off." },
+        "toggle_show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "4.3: a toggle layer's expressions (weights), as show: kept out of show, where a reader before 4.3 would draw the layer with them." },
+        "fall": { "type": "number" },
+        "fall_end": { "type": "number" }
+      },
+      "dependentRequired": { "frames": ["visemes"] },
+      "allOf": [
+        { "if": { "required": ["role"], "properties": { "role": { "enum": ["expr", "expr_brows"] } } }, "then": { "required": ["expression"] } }
+      ],
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    }
+  }
+}

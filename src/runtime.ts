@@ -25,7 +25,7 @@ export type { Shared, Ear, Cheek, Mass, Part, TouchReaction } from './runtime/pa
 export { fullBody, fitBox, BODY_POINTS, type Fit, type FullBody, type BodyAnchors } from './runtime/fullbody'
 // motion: the idle, actions, talking, filters
 export { LivelyIdle, IDLE_STYLE, IDLE_MOVES, pointAt, type IdleStyle } from './runtime/idle'
-export { ActionPlayer, type ActionId } from './runtime/actions'
+export { ActionPlayer, addGaze, type ActionId } from './runtime/actions'
 export { TalkMotion } from './runtime/talk'
 export { OneEuro } from './runtime/filters'
 // face tracking, voice, speech, recorded face traces

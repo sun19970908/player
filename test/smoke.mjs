@@ -466,6 +466,16 @@ try {
     console.log(`${ok ? 'ok  ' : 'FAIL'} hotkeys (${id}): entries without hotkeys ${k.without[0]}, with ${k.withKeys[0]}; hotkeys ${k.hotkeys.join(' ')}`)
   }
 
+  // eyes that are open or shut (profile.eyelids, see runOpenShut)
+  {
+    const id = ids.find((i) => i === 'k01') ?? ids[0]
+    const r = await page.evaluate((a) => window.runOpenShut(a), id)
+    const opened = ['1', '0.88', '0.74', '0.5', '0.38'].every((k) => r.openShut[k][0] === 0), shut = ['0.2', '0'].every((k) => r.openShut[k][1] === 0)
+    const ok = r.plainHalf[0] > 0 && r.plainHalf[1] > 0 && r.anySame === 0 && opened && shut
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} profile.eyelids (${id}): without it a half-open eye differs from open and shut by ${r.plainHalf.join(' / ')} px and "any" by ${r.anySame}; open_shut px off the open / shut eye: ${Object.entries(r.openShut).map(([k, v]) => `${k} ${v.join('/')}`).join(', ')}`)
+  }
+
   // the blink hand-over's switch on Player (see runBlinkSwitch)
   {
     const id = ids.find((i) => i === 'k01') ?? ids[0]

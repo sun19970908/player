@@ -776,11 +776,13 @@
 
   /** player.blinkHandover: on by default; false is the renderer's switch off and no hold in the idle motion's blinks. The
    *  eyes nearly shut (open 0.07) draw differently with it off, open eyes the same; back on is the default's frame to the
-   *  pixel, and a load keeps the switch where it was */
+   *  pixel, and a load keeps the switch where it was. The model's mark is off: the logo's eye blinks on the clock (5.5 s),
+   *  and a frame taken in its blink differs from one taken out of it whatever the switch */
   window.runBlinkSwitch = async (id) => {
     const out = {}
     const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
-    await p.load(`../characters/${id}/`)
+    const m = bare(await json(id))
+    await p.load(await filesOf(id, m))
     p.resize()
     const base = p.getPose()
     const shot = (open) => { p.renderPose({ ...base, params: { ...base.params, eyeLOpen: open, eyeROpen: open } }, 0); return pixels() }
@@ -790,7 +792,7 @@
     p.blinkHandover = false
     out.off = [p.blinkHandover, p.puppet.blinkHandover, hold()]
     const offSlit = shot(0.07), offOpen = shot(0.5)
-    await p.load(`../characters/${id}/`)
+    await p.load(await filesOf(id, m))
     out.kept = p.blinkHandover
     p.blinkHandover = true
     out.on = [p.blinkHandover, p.puppet.blinkHandover, hold()]
@@ -799,6 +801,31 @@
     out.back = differ(onSlit, shot(0.07))
     p.dispose()
     return out
+  }
+
+  /** profile.eyelids "open_shut" (format 4.4): each eye drawn wide open or shut. The same model (mark off) with it and
+   *  without: without, a half-open eye is its own picture and "any" draws the same pixels; with, every openness from
+   *  the idle's resting lids (0.88), the look squint's (0.74) and the squint move's (0.38) draws the open eye, and 0.2
+   *  the shut one */
+  window.runOpenShut = async (id) => {
+    const m = bare(await json(id))
+    const frames = async (profile) => {
+      const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+      await p.load(await filesOf(id, { ...m, profile: { ...m.profile, ...profile } }))
+      p.resize()
+      const base = p.getPose(), out = {}
+      for (const open of [1, 0.88, 0.74, 0.5, 0.38, 0.2, 0]) {
+        p.renderPose({ ...base, params: { ...base.params, eyeLOpen: open, eyeROpen: open } }, 0)
+        out[open] = pixels()
+      }
+      p.dispose()
+      return out
+    }
+    const plain = await frames({}), any = await frames({ eyelids: 'any' }), shut = await frames({ eyelids: 'open_shut' })
+    const r = { plainHalf: [differ(plain[0.5], plain[1]), differ(plain[0.5], plain[0])], anySame: 0, openShut: {} }
+    for (const k of Object.keys(plain)) r.anySame += differ(plain[k], any[k])
+    for (const k of Object.keys(shut)) r.openShut[k] = [differ(shut[k], plain[1]), differ(shut[k], plain[0])]
+    return r
   }
 
   /** a model with a part to switch (model.toggles and layer.toggle; here its side hair): on a paused player it switches at

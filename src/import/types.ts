@@ -216,6 +216,8 @@ export interface RigIR {
   layers: RigIRLayer[]
   /** Optional custom expressions declared by the source format. */
   expressions?: { id: string; label?: string }[]
+  /** Optional parser-applied adjustments (e.g. downscaling an 8K PSD) reported under `fixesApplied`. */
+  fixes?: string[]
   /** Optional warnings collected during parsing. */
   warnings: string[]
 }
@@ -230,6 +232,9 @@ export interface DecodedImage {
 /** Pluggable image pixel backend: Browser uses Canvas/OffscreenCanvas; Node CLI can pass a pure-JS/sharp backend. */
 export interface ImageOps {
   decode(blob: Blob): Promise<DecodedImage>
+  /** Optional resized decode used when a high-resolution multi-layer package would otherwise exceed the decode pixel
+   *  budget at native size. */
+  decodeSized?(blob: Blob, width: number, height: number): Promise<DecodedImage>
   encodePng(image: DecodedImage): Promise<Blob>
 }
 

@@ -117,7 +117,11 @@ URL でそのまま読み込めます：`https://livliv-dev.github.io/player/cha
 
 誰もが、思い描いたキャラクターをかたちにできるように。それが私たちの願いです。
 
-AI を使ったキャラクター制作のツール群、[プレイヤーとその再生プロトコル](https://github.com/livliv-dev/player)、そして[キャラクターをお披露目できる舞台](https://github.com/livliv-dev/vtuber-stage)をオープンソース化しています。何か作ったら、[Discord](https://discord.gg/ac5qF36T2H) や [X](https://x.com/livliv_ai) で見せてください。
+AI を使ったキャラクター制作のツール群、[プレイヤーとその再生プロトコル](https://github.com/livliv-dev/player)、そして[キャラクターをお披露目できる舞台](https://github.com/livliv-dev/stage)をオープンソース化しています。何か作ったら、[Discord](https://discord.gg/ac5qF36T2H) や [X](https://x.com/livliv_ai) で見せてください。
+
+## 互換ツール
+
+`@livliv-dev/player/import` は、階層付き `.psd` や `.k2d` に加え、[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)・[live2d-forge](https://github.com/pengx17/live2d-forge)・[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)・[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)・[KomaRig](https://github.com/haskaomni/koma-rig)・[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)・[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)・[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)・[Live2D-like](https://github.com/kumi0708/Live2D-like)・[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground) などのオープンソースツールが出力するパーツ構成もブラウザ上でそのまま読み込めます（形式解析のみ・ご自身のキャラクター素材で各プロジェクトのライセンスに従ってお使いください）。
 
 <details>
 <summary><b>細かいこと</b>：キャラクターのライセンス、AI、Live2D、埋め込み、開発</summary>

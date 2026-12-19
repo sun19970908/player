@@ -230,7 +230,7 @@ function check(m: ModelDef) {
 interface V4Layer extends Omit<LayerDef, 'name' | 'depth'> { depth?: number; label?: Labels; expression?: string }
 interface V4 {
   format: string; version: number; name: string; meta: ModelMeta; requires?: string[]; files?: ModelFiles
-  canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
+  canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean; eyelids?: string }
   rig?: ModelDef['rig']; tuning?: Record<string, number>
   brow_style?: ModelDef['brow_style']
   anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; toggles?: ToggleDef[]; layers: V4Layer[]
@@ -268,7 +268,8 @@ function lower(m: V4, lang: string): ModelDef {
     ...(m.brow_style !== undefined ? { brow_style: m.brow_style } : {}),
     ...(m.toggles?.length ? { toggles: m.toggles } : {}),
     // lidCurveFits reads the two things v4 keeps of the classifier's view where v3 kept all of it
-    profile: p && { id: p.id, label: '', class: { input: { facing: p.facing, glasses: p.glasses } } },
+    profile: p && { id: p.id, label: '', class: { input: { facing: p.facing, glasses: p.glasses } },
+      ...(p.eyelids === 'open_shut' ? { eyelids: 'open_shut' as const } : {}) },
     expressions: (m.expressions || []).map((e) => ({ id: e.id, label: pickLabel(e.label, lang, e.id), labels: e.label,
       ...(e.hotkey ? { key: e.hotkey } : {}) })),
     keyforms: m.files?.keyforms,

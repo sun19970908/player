@@ -5,9 +5,9 @@
 // follow.ts: livliv.ai's, following the pointer with the eyes and the face), then the drivers in order, then actions and
 // expressions, kept in the ranges of PARAM_RANGES. Nothing the player adds is written back to `params`, so a value you set
 // stays until you change it, and turning a driver off leaves no trace.
-import { ActionPlayer, type ActionId as AnyAction } from './runtime/actions'
+import { ActionPlayer, addGaze, type ActionId as AnyAction } from './runtime/actions'
 import { uiLang } from './runtime/format'
-import { PARAM_RANGES, TUNING_KEYS, defaultParams, defaultTuning, type Params, type Tuning } from './runtime/params'
+import { PARAM_RANGES, TUNING_KEYS, defaultParams, defaultTuning, patchAlpha, type Params, type Tuning } from './runtime/params'
 import { factor } from './feel'
 import { LivLivError } from './errors'
 import { Idle, type Seen } from './follow'
@@ -19,6 +19,14 @@ export type { Tuning }
 
 /** a short move: see act() */
 export type ActionId = Exclude<AnyAction, 'away'>
+
+/** Options for setExpression(): optional blink hand-over and transition speed. */
+export interface ExpressionOptions {
+  /** Trigger a quick blink across neutral <-> expression switches while idle and not face-tracked (default false). */
+  blink?: boolean
+  /** Transition speed multiplier: 1 = default, >1 faster, 0 = immediate. */
+  speed?: number
+}
 
 export interface PlayerOptions {
   /** Map final live parameters after idle, drivers and actions. Recorded poses bypass this mapping. */
@@ -66,6 +74,9 @@ export interface PlaybackPose {
   /** the picture's move: x, y shares of the canvas (y up), s a scale. Actions, the talking bob and drivers included.
    *  On a full-body character, see crouch */
   move: { x: number; y: number; s: number }
+  /** the share of move.s an action asks for (approach, stepBack; 1 when missing). The player keeps an action's growth
+   *  from pushing the top of the character out of view, live and in a replay alike */
+  actionScale?: number
   /** each expression's weight as shown, 0..1 */
   expr: Record<string, number>
   /** active toggle slots as set (id -> on/off); omitted when the model declares no toggles */
@@ -271,7 +282,14 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   protected actions = new ActionPlayer()
   private drivers: Driver[] = []
   private expr: Record<string, number> = {}
+  private exprId: string | null = null
+  private exprDelay = 0
+  private exprHold = 0
+  /** the face being switched away from, held while the new one comes in (a 2D patch; a smile is smileHold) */
+  private exprPrev: string | null = null
+  private exprRate = 8
   private smile = 0
+  private smileHold = 0
   private raf = 0
   private last = 0
   private frameRate = Infinity
@@ -292,6 +310,9 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** a full-body character's crouch and dip this frame, and the talking bob they came from (see PlaybackPose)
    *  @internal */
   protected ground = { crouch: 0, dip: 0, talk: 0 }
+  /** this frame's share of move.s from an action (approach, stepBack), for the puppet's room above the head
+   *  @internal */
+  protected actScale = 1
 
   /** pose: the Params the subclass draws from, written to each frame */
   constructor(canvas: HTMLCanvasElement, pose: Params, options: PlayerOptions) {
@@ -341,6 +362,9 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** the character stands on a ground line (a full-body character)
    *  @internal */
   protected get grounded(): boolean { return false }
+  /** 2D overlay patches (Player) hold the outgoing face until the incoming one is opaque; VRM crossfades in parallel.
+   *  @internal */
+  protected get overlayExpressions(): boolean { return false }
   /** active toggle states for PlaybackPose capture (undefined when the model has no toggles)
    *  @internal */
   protected get shownToggles(): Record<string, boolean> | undefined { return undefined }
@@ -479,9 +503,14 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
    *  @internal */
   protected neutral(go = false, has: (id: string) => boolean = () => false) {
     this.replaying = false
-    if (go) { for (const k of Object.keys(this.expr)) if (!has(k)) delete this.expr[k]; return }
-    this.expr = {}; this.smile = 0; this.parameterFilter.reset()
-    this.ground = { crouch: 0, dip: 0, talk: 0 }
+    this.exprDelay = 0; this.exprHold = 0; this.exprPrev = null; this.exprRate = 8; this.smileHold = 0
+    if (go) {
+      if (this.exprId && !has(this.exprId)) this.exprId = null
+      for (const k of Object.keys(this.expr)) if (!has(k)) delete this.expr[k]
+      return
+    }
+    this.exprId = null; this.expr = {}; this.smile = 0; this.parameterFilter.reset()
+    this.ground = { crouch: 0, dip: 0, talk: 0 }; this.actScale = 1
   }
 
   /** Shared motion response for idle, pointer, tracking and speech. Setting it does not restart drivers. */
@@ -491,16 +520,37 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   get parameterSample(): ParameterSample | null { return this.parameterFilter.sample }
 
   /** Shows an expression (an id from `expressions`), easing over from the one before; null goes back to neutral.
-   *  weight: how strongly, 0..1. False when the model has no such expression */
-  setExpression(id: string | null, weight = 1): boolean {
+   *  weight: how strongly, 0..1; options: its speed and a blink across it (ExpressionOptions). False when the model has
+   *  no such expression */
+  setExpression(id: string | null, weight = 1, options?: ExpressionOptions): boolean {
     if (id !== null && !this.expressions.some((e) => e.id === id)) return false
     const w = clamp(weight, 0, 1)
-    this.smile = id === 'smile' ? w : 0
-    this.expr = id === null || id === 'smile' ? {} : { [id]: w }
+    const prevId = this.exprId
+    const wasShowing = prevId === 'smile' ? this.smile > 0.02 : prevId !== null && (this.shownExpr[prevId] ?? 0) > 0.02
+    const nextId = w > 0 ? id : null
+    const sp = options?.speed, instant = sp === 0
+    this.exprRate = instant ? Infinity : 8 * (typeof sp === 'number' && Number.isFinite(sp) && sp > 0 ? clamp(sp, 0.25, 4) : 1)
+    // 2D overlay patches hold the outgoing face until the incoming one covers it so no neutral frame leaks between them
+    if (this.overlayExpressions && !instant && wasShowing && nextId !== null && nextId !== prevId && w > 0.02) {
+      this.exprHold = 0.28
+      this.exprPrev = prevId === 'smile' ? null : prevId
+      this.smileHold = prevId === 'smile' ? this.smile : 0
+    } else {
+      this.exprHold = 0; this.exprPrev = null; this.smileHold = 0
+    }
+    if (options?.blink && !instant && this.idle && !this.was.tracked && !this.actions.away) {
+      if (!wasShowing && nextId !== null && w > 0.02) { this.idler.blink(this.clock - 1e-3); this.exprDelay = 0.08 }
+      else if (wasShowing && (nextId === null || w <= 0.02)) { this.idler.blink(this.clock - 1e-3); this.exprDelay = 0 }
+      else this.exprDelay = 0
+    } else this.exprDelay = 0
+    this.exprId = nextId
+    this.smile = nextId === 'smile' ? w : 0
+    this.expr = nextId === null || nextId === 'smile' ? {} : { [nextId]: w }
     return true
   }
 
-  /** Plays a short move over whatever drives the character: nod, shake, tilt, hop, shy */
+  /** Plays a short move over whatever drives the character: one of ActionId (nod, shake, tilt, hop, shy and the keyed
+   *  moves, API.md); a name no move has does nothing */
   act(action: ActionId, strength = 1) {
     if ((action as string) === 'away') throw new TypeError("LivLiv: act('away') is setAway(true) now")
     this.actions.play(action, strength)
@@ -571,6 +621,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const tg = this.shownToggles
     if (tg && Object.keys(tg).length) pose.toggles = { ...tg }
     if (this.grounded) Object.assign(pose, this.ground)
+    if (this.actScale !== 1) pose.actionScale = this.actScale
     return pose
   }
 
@@ -589,6 +640,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     Object.assign(f.params, pose.params)
     inRange(f.params)
     Object.assign(f.move, { x: finite(M?.x, 0), y: finite(M?.y, 0), s: finite(M?.s, 1) })
+    this.actScale = finite(pose.actionScale, 1) > 0 ? finite(pose.actionScale, 1) : 1
     // a full-body character stands on the ground: a pose lifts it (a hop's flight) but never sinks it, and crouches and
     // dips it no deeper than live motion could
     const g = this.grounded, down = (v: unknown) => (g ? clamp(finite(v, 0), -DOWN, 0) : 0)
@@ -650,29 +702,71 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     }
     else if (!this.idle) this.idleGap = true
     const h = hooks.get(this)
+    let exprShown = false
+    for (const k in E) if (E[k] > 0.02) { exprShown = true; break }
     if (this.idle) {
       this.idler.apply(P, t, dt, { busy: A.busy || this.was.mouth > 0.05, tracked: this.was.tracked, hold: h?.holding() ?? false,
-        faceFree: !this.smile && !Object.values(E).some((v) => v > 0.02) && !(h?.reacting()) })
+        faceFree: !this.smile && !this.exprId && !exprShown && !(h?.reacting()) })
     }
     Object.assign(f, { dt, time: t, tracked: false, talk: 0, grounded: this.grounded })
     Object.assign(f.move, { x: 0, y: 0, s: 1 })
     for (const d of this.drivers) d.update(f, this)
     this.was = { tracked: f.tracked, mouth: P.mouthOpen }
     A.grounded = f.grounded
-    f.add(A.update(dt))
+    A.speaking = this.was.mouth > 0.05
+    // the moves; a keyed move's gaze as far as the idle's ellipse (or the look's own reach), the five of 0.7.2 as before
+    const moved = A.update(dt), g = A.gaze
+    if (g.x || g.y) { moved.eyeBallX = (moved.eyeBallX ?? 0) - g.x; moved.eyeBallY = (moved.eyeBallY ?? 0) - g.y }
+    f.add(moved)
+    addGaze(P, g.x, g.y)
     const body = Number.isFinite(this.bodyMotion) ? clamp(this.bodyMotion, 0, 1) : 1
     P.bodyX *= body; P.bodyZ *= body
-    if (this.smile) P.smile = Math.max(P.smile, this.smile)
-    h?.frame(this.smile > 0.02, A.awayW)
+    if (this.exprDelay > 0) this.exprDelay = Math.max(0, this.exprDelay - dt)
+    const delayed = this.exprDelay > 0
+    const activeId = delayed ? null : this.exprId
+    const faceW = this.overlayExpressions ? A.faceW : 0
+    const suppress = Math.max(A.awayW, faceW)
+    const visible = 1 - suppress
+    // (dozing takes the smile back with its own pose below, as in 0.7.2: only a live-face move ducks it here)
+    const smileTarget = (delayed ? 0 : Math.max(this.smile, this.smileHold)) * (1 - faceW)
+    // 2D: a smile under the expression patches (the idle's, the tracker's, the page's) shows through them as a second pair
+    // of smile eyes, so it gives way as far as they are drawn: all of it under a whole patch, none under a faint one
+    if (this.overlayExpressions) {
+      let cover = 0
+      for (const k in E) if (k !== 'smile') cover = Math.max(cover, patchAlpha(E[k]))
+      if (cover > 0) P.smile *= 1 - cover
+    }
+    if (smileTarget > 0) P.smile = Math.max(P.smile, smileTarget)
+    h?.frame(smileTarget > 0.02, A.awayW)
     if (A.awayW) for (const [k, v] of Object.entries(A.awayPose(t)) as [keyof Params, number][]) P[k] += (v - P[k]) * A.awayW
     inRange(P)
     Object.assign(P, this.parameterFilter.apply(P, dt))
-    // expressions ease in and out (one no longer shown eases back to 0); dozing hides them, each is a face with open eyes
-    for (const k of Object.keys(this.expr)) if (!(k in E)) E[k] = 0
-    for (const k of Object.keys(E)) E[k] += ((this.expr[k] ?? 0) * (1 - A.awayW) - E[k]) * Math.min(1, dt * 8)
+    // expressions ease in and out (one no longer shown eases back to 0); dozing and live-face moves duck overlay patches
+    const activeW = activeId && activeId !== 'smile' ? (this.expr[activeId] ?? 0) : 0
+    if (activeId && activeId !== 'smile' && !(activeId in E)) E[activeId] = 0
+    const step = this.exprRate === Infinity ? 1 : Math.min(1, dt * this.exprRate)
+    if (this.exprHold > 0) {
+      this.exprHold = Math.max(0, this.exprHold - dt)
+      const ready = activeId === 'smile'
+        ? this.exprHold <= 0.1
+        : activeId === null || (E[activeId] ?? 0) >= Math.min(0.72, activeW * 0.9)
+      if (ready || this.exprHold === 0 || suppress > 0.05) { this.exprHold = 0; this.exprPrev = null; this.smileHold = 0 }
+    }
+    // only the face just switched away from waits (one from before it fades as usual)
+    const held = this.overlayExpressions && this.exprHold > 0 ? this.exprPrev : null
+    for (const k in E) {
+      const isTarget = k === activeId
+      if (k === held && !isTarget) continue
+      const goal = isTarget ? activeW * visible : 0
+      const next = E[k] + (goal - E[k]) * step
+      if (!isTarget && next < 0.002 && goal === 0) delete E[k]
+      else E[k] = next
+    }
     // what the drivers wrote, kept to numbers (a NaN would stay in a full-body character's springs for good)
     const M = f.move
     M.x = finite(M.x, 0); M.y = finite(M.y, 0); M.s = finite(M.s, 1); f.talk = finite(f.talk, 0)
+    M.s *= A.s  // approach, stepBack: a little closer or further, on top of the webcam's distance
+    this.actScale = A.s
     this.place(A.y)
     this.show(dt)
     this.onFrame?.(this.getPose())

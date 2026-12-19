@@ -22,12 +22,12 @@ export type { BrowStyle, Labels, ModelDef, ModelMeta, Params, ToggleInfo, Tuning
 export { modelFiles, packageModelJson } from './files'
 export { LivLivError }
 export type { ParameterProfile, ParameterSample, ParameterRule } from './profile'
-export type { ActionId, Driver, Fit, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, View } from './base'
+export type { ActionId, Driver, ExpressionOptions, Fit, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, View } from './base'
 export type { TouchReaction } from './runtime/parts'
 import type { TouchReaction } from './runtime/parts'
 
 /** this package's version */
-export const VERSION = '0.7.2'
+export const VERSION = '0.7.3'
 
 /** where a model comes from: the URL of its model.json, of the folder holding it, or of a .livliv package (relative URLs
  *  resolve against the page); a .livliv package itself (a File or Blob: a ZIP of the folder); or its files: a FileList /
@@ -127,6 +127,8 @@ export class Player extends PlayerBase<ModelInfo> {
   protected get clock() { return this.puppet.time }
   /** @internal */
   protected get shownExpr() { return this.puppet.expr }
+  /** @internal */
+  protected get overlayExpressions() { return true }
   /** @internal */
   protected get feel() { return this.puppet.tuning }
   /** @internal */
@@ -263,6 +265,7 @@ export class Player extends PlayerBase<ModelInfo> {
     p.focusHead = V.head
     p.fit = V.fit === 'whole' || V.fit === 'knee' ? V.fit : 'frame'
     p.move = { ...f.move }
+    p.actS = this.actScale
     p.crouch = G.crouch; p.dip = G.dip
     p.size = this.renderSize
     p.update(dt)

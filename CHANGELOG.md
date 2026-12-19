@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.7.3
+
+Twenty-six more moves for `act()`, so a chat reply can pick among a few by its emotion instead of playing the same one
+every time, and smoother switches between expressions. Without the new moves every model plays as with 0.7.2: with no
+move, or with `'nod'`, `'shake'`, `'tilt'`, `'hop'` or `'shy'`, every parameter is the same (3,870 frames, three
+looks). What changed is where expressions meet, on a LivLiv model (see Changed): going from one expression straight to
+another keeps the old face until the new one is in, a smile gives way under an expression's patches, and the idle's
+smile waits for a free face. Nothing to change when updating from 0.7.2.
+
+### New
+
+- **More moves for `act()`**: `'perk'`, `'lean'`, `'fidget'`, `'turnAway'`, `'startle'`, `'blinks'`, `'droop'`,
+  `'downcast'`, `'huff'`, `'glare'` and `'ponder'`, so a chat reply can pick among a few by its emotion instead of
+  playing the same one every time. Keyframed, each on a side picked at random, the head within the idle's own reach
+  (16 degrees), the body within 4. The five moves of before are unchanged. See API.md, `act()`.
+- **And ten more**: `'bounce'`, `'tremble'`, `'sigh'`, `'bow'`, `'laugh'`, `'lookAway'`, `'approach'`, `'stepBack'`,
+  `'squint'` and `'closeEyes'`. On a full-body character none of them lifts the feet off the ground; `'approach'` and
+  `'stepBack'` scale the picture (at most 6 %) the way the webcam's distance does.
+  `'approach'` keeps the top of the character in view: a character whose feet show grows only as far as the room above
+  its head, one cut off at the bottom moves down instead. A recorded pose carries the action's share of the scale
+  (`actionScale`), so a replay does the same.
+- **Five moves with a face of their own**: `'wink'` (one eye shut, the head tilted), `'smug'` (one brow up, the eyes
+  half-lidded, the chin up), `'skeptical'` (uneven brows, a side glance), `'gasp'` (brows high, a small round mouth) and
+  `'flinch'` (eyes squeezed shut, a recoil). They move one eye or one brow at a time; gasp's and flinch's mouth only
+  while the character is not talking (it waits for 0.15 s of quiet, so it doesn't open between syllables). Over a
+  LivLiv model's expression they fade its patches out for the moment, so the eyes they move show.
+- **`setExpression(id, weight, options)`**: `speed` eases it in or out faster or slower (1 as before, 2 twice as fast,
+  0 at once; 0.25 to 4); `blink: true` blinks across a switch from neutral (the expression comes in while the eyes are
+  shut) or back to it, with the idle on and no face tracking.
+- **Bigger files in `@livliv-dev/player/import`**: a local `.psd` up to 1 GiB and 16384 px is read a layer at a time
+  and scaled down to at most 2048 px; a project ZIP that unpacks past 256 MiB opens only the layers the character
+  uses (its reference sheets and drafts stay packed); large full-canvas PNGs decode scaled. The example page takes a
+  dropped folder (at most 2048 files, 12 folders deep), and a manifest dropped without its pictures says to drop the
+  folder or its ZIP instead.
+- **Eyes that are open or shut (format 4.4)**: a model whose `profile.eyelids` is `"open_shut"` (a picture from a
+  3D render, whose half-closed lid would show skin it does not have) has each eye drawn wide open or shut, never
+  between: shut below 0.3 open, after every squint. Blinks, the idle's resting lids, the look and smile squints and
+  face tracking all go through it; a blink stays shut about 90 ms. A model without it draws as before, to the pixel.
+  See FORMAT.md §5.
+
+### Changed
+
+- **Switching expressions on a LivLiv model**: going from one expression straight to another keeps the old face until
+  the new one is in (at most 0.28 s), instead of both fading at once through a half-neutral face. Only the face just
+  left waits: switching faster, the one before it fades as usual. One expression from neutral, or back to neutral, is
+  as in 0.7.2, frame for frame; a VRM character blends as before.
+- **A smile under a LivLiv model's expression** (the idle's, face tracking's, `params.smile`) gives way as far as the
+  expression's patches are drawn, so its eyes no longer show through them as a second pair. Under a faint expression
+  (weight below 0.3: its patches hidden) it is as before.
+- **The idle's smile** (the pointer resting on the face) doesn't start, and stops, while an expression shows.
+
+### Fixed
+
+- **Two featured characters**: Nana's angry face no longer shows her neutral brows under its own as a second pair, and
+  her wide-open mouth is a clean drawing in the same size; Sora is marked as drawn facing front, so her closing eyelid
+  follows her lash line.
+- A keyed move's gaze added to a look toward a corner went past the idle's ellipse (up to 2.2 times as far, the eyes
+  pressed into the corner of the eye). Now only the move's share is cut there; a look already further (the webcam's)
+  is not pulled in. The five moves of 0.7.2 add their gaze as before (`ActionPlayer.gaze` is the keyed share).
+
 ## 0.7.2
 
 A clip's mouth from its text, worked out ahead of time, for a video rendered frame by frame. Only the voice entry
@@ -122,7 +182,7 @@ none of format 4.3's additions plays exactly as with 0.6.2: on 33 models, 40 fra
   wronged, smug, sleepy, smitten: adaptations under her CC BY-NC-SA 4.0); what it had is as it was.
 - **`expressions[].hotkey`**: a LivLiv model's suggested key for each expression (format 4's `hotkey`, "1" to "9"), on
   `player.expressions`, only where the model names one; an entry without one is exactly as before. The player has no
-  hotkeys of its own: to stream with them, see [VTuber Stage](https://github.com/livliv-dev/vtuber-stage).
+  hotkeys of its own: to stream with them, see [VTuber Stage](https://github.com/livliv-dev/stage).
 - **Lip sync from the text** (Chinese for now): `speech.say(clip, { text })` lays the line's syllables onto its sound.
   The mouth makes each syllable's vowel: round for o and u; i and e spread the lips only briefly in the middle of the
   vowel (40-80 ms) and not twice in a row, the mouth half open around it. The lips shut for 70 ms before b, p, m and f.

@@ -6,7 +6,7 @@
 import { LivLivError } from '../errors'
 import { LIMITS } from '../runtime/format'
 import type { PixelBudget } from './budget'
-import type { AffinePlacement, DecodedImage, RectPx, RigIR, RigIRLayer, SourceCrop } from './types'
+import type { AffinePlacement, DecodedImage, PointPx, RectPx, RigIR, RigIRLandmarks, RigIRLayer, SourceCrop } from './types'
 
 export interface AlphaMetrics {
   bbox: RectPx | null
@@ -231,14 +231,76 @@ function applySourceCrop(img: DecodedImage, crop: SourceCrop, px: PixelBudget): 
   return { image: cropImage(img, { x: x0, y: y0, w: cw, h: ch }, px), offsetX: x0, offsetY: y0 }
 }
 
+const MAX_RAW_BLOB_TEXELS = 16 * LIMITS.texels
+
+function scalePoint(p: PointPx, s: number): PointPx {
+  return { x: p.x * s, y: p.y * s }
+}
+
+function scaleRect(r: RectPx, s: number): RectPx {
+  return { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
+}
+
+function scaleLandmarks(lm: RigIRLandmarks | undefined, s: number): void {
+  if (!lm) return
+  if (lm.headPivot) lm.headPivot = scalePoint(lm.headPivot, s)
+  if (lm.neckPivot) lm.neckPivot = scalePoint(lm.neckPivot, s)
+  if (lm.headCenter) lm.headCenter = scalePoint(lm.headCenter, s)
+  if (lm.faceRadius) lm.faceRadius = { rx: lm.faceRadius.rx * s, ry: lm.faceRadius.ry * s }
+  if (lm.faceBox) lm.faceBox = scaleRect(lm.faceBox, s)
+  if (lm.eyeL) lm.eyeL = scaleRect(lm.eyeL, s)
+  if (lm.eyeR) lm.eyeR = scaleRect(lm.eyeR, s)
+  if (lm.browL) lm.browL = scaleRect(lm.browL, s)
+  if (lm.browR) lm.browR = scaleRect(lm.browR, s)
+  if (lm.mouth) lm.mouth = scaleRect(lm.mouth, s)
+  if (lm.cheekL) lm.cheekL = scalePoint(lm.cheekL, s)
+  if (lm.cheekR) lm.cheekR = scalePoint(lm.cheekR, s)
+  if (lm.earL) lm.earL = scalePoint(lm.earL, s)
+  if (lm.earR) lm.earR = scalePoint(lm.earR, s)
+  if (lm.chest) lm.chest = { cx: lm.chest.cx * s, cy: lm.chest.cy * s, rx: lm.chest.rx * s, ry: lm.chest.ry * s }
+  if (lm.hairRootY !== undefined) lm.hairRootY *= s
+  if (lm.hairBottomY !== undefined) lm.hairBottomY *= s
+  if (lm.hipY !== undefined) lm.hipY *= s
+  if (lm.groundY !== undefined) lm.groundY *= s
+  if (lm.eyeSplitX !== undefined) lm.eyeSplitX *= s
+}
+
+function scaleLayerCoords(l: RigIRLayer, s: number): RigIRLayer {
+  return {
+    ...l,
+    rect: l.rect ? scaleRect(l.rect, s) : undefined,
+    pivot: l.pivot ? scalePoint(l.pivot, s) : undefined,
+    crop: l.crop && l.crop.unit === 'px'
+      ? { unit: 'px', x0: l.crop.x0 * s, y0: l.crop.y0 * s, x1: l.crop.x1 * s, y1: l.crop.y1 * s }
+      : l.crop,
+    affine: l.affine
+      ? {
+          scale: l.affine.scale,
+          rotation: l.affine.rotation,
+          anchor: scalePoint(l.affine.anchor, s),
+          position: scalePoint(l.affine.position, s),
+        }
+      : undefined,
+    swingHint: l.swingHint
+      ? {
+          ...l.swingHint,
+          root: l.swingHint.root ? scalePoint(l.swingHint.root, s) : undefined,
+          tip: l.swingHint.tip ? scalePoint(l.swingHint.tip, s) : undefined,
+        }
+      : undefined,
+  }
+}
+
 /** Decode, crop, align, and measure every layer of a RigIR into canvas-clamped tight RGBA buffers. Pixels are spent
- *  from `px` (readModel only sees the result); the canvas is held to LIMITS.canvas. */
+ *  from `px` (readModel only sees the result); the canvas is held to LIMITS.canvas. When `px` supports resized decode
+ *  and a high-res multi-layer package would exceed the decode budget at native resolution, layers are uniformly scaled
+ *  on decode so they fit comfortably in memory. */
 export async function normalizeLayers(
   ir: RigIR,
   px: PixelBudget,
   signal?: AbortSignal,
 ): Promise<{ canvas: [number, number]; layers: NormalizedLayer[]; fixes: string[] }> {
-  const fixes: string[] = []
+  const fixes: string[] = [...(ir.fixes ?? [])]
   let [cw, ch] = ir.canvas
   let croppedFullCanvas = 0
   const checkCanvas = () => {
@@ -251,30 +313,63 @@ export async function normalizeLayers(
     .map((l, idx) => ({ l, idx }))
     .sort((a, b) => (a.l.zIndex !== b.l.zIndex ? a.l.zIndex - b.l.zIndex : a.idx - b.idx))
 
-  const decodedAll: { layer: RigIRLayer; img: DecodedImage }[] = []
-  for (const { l } of ordered) {
+  // Pre-peek blob image headers when resized decode is available so large multi-layer exports (e.g. 80× full-canvas
+  // 2K/4K PNGs from a studio project's ZIP) scale down cleanly instead of exhausting the decode pixel budget.
+  let workScale = 1
+  const peeked = new Map<RigIRLayer, { width: number; height: number }>()
+  if (px.canDecodeSized) {
+    let rawBlobPixels = 0
+    for (const { l } of ordered) {
+      signal?.throwIfAborted()
+      if (!l.rgba && l.blob) {
+        const s = await px.peekSize(l.blob, l.sourcePath ?? l.name)
+        peeked.set(l, s)
+        rawBlobPixels += s.width * s.height
+        if (cw <= 0 || ch <= 0) {
+          cw = s.width
+          ch = s.height
+          checkCanvas()
+        }
+      }
+    }
+    const avail = px.remaining('decode')
+    if (rawBlobPixels > avail && rawBlobPixels <= MAX_RAW_BLOB_TEXELS) {
+      workScale = Math.min(1, Math.sqrt((avail * 0.78) / rawBlobPixels))
+      const origCw = cw, origCh = ch
+      if (cw > 0 && ch > 0) {
+        cw = Math.max(1, Math.round(cw * workScale))
+        ch = Math.max(1, Math.round(ch * workScale))
+      }
+      scaleLandmarks(ir.landmarks, workScale)
+      fixes.push(`Scaled high-res layers (${origCw} × ${origCh} → ${cw} × ${ch}) to fit browser pixel budget`)
+    }
+  }
+
+  // Decode and tight-crop one layer at a time so full-canvas RGBA buffers are freed immediately after cropping
+  const out: NormalizedLayer[] = []
+  for (const { l: origLayer } of ordered) {
     signal?.throwIfAborted()
-    let img: DecodedImage
-    if (l.rgba) {
-      img = l.rgba
-    } else if (l.blob) {
-      img = await px.decode(l.blob, l.sourcePath ?? l.name)
+    let rawImg: DecodedImage
+    if (origLayer.rgba) {
+      rawImg = workScale < 1
+        ? resizeImage(origLayer.rgba, Math.max(1, Math.round(origLayer.rgba.width * workScale)), Math.max(1, Math.round(origLayer.rgba.height * workScale)), px)
+        : origLayer.rgba
+    } else if (origLayer.blob) {
+      const sz = peeked.get(origLayer)
+      const target = workScale < 1 && sz
+        ? { width: Math.max(1, Math.round(sz.width * workScale)), height: Math.max(1, Math.round(sz.height * workScale)) }
+        : undefined
+      rawImg = await px.decode(origLayer.blob, origLayer.sourcePath ?? origLayer.name, target)
     } else {
       continue
     }
     if (cw <= 0 || ch <= 0) {
-      cw = img.width
-      ch = img.height
+      cw = rawImg.width
+      ch = rawImg.height
       checkCanvas()
     }
-    decodedAll.push({ layer: l, img })
-  }
 
-  if (cw <= 0 || ch <= 0) { cw = 1024; ch = 1024 }
-
-  const out: NormalizedLayer[] = []
-  for (const { layer, img: rawImg } of decodedAll) {
-    signal?.throwIfAborted()
+    const layer = workScale < 1 ? scaleLayerCoords(origLayer, workScale) : origLayer
     let img = rawImg
     let cropOffX = 0, cropOffY = 0
     if (layer.crop) {
@@ -389,6 +484,7 @@ export async function normalizeLayers(
     })
   }
 
+  if (cw <= 0 || ch <= 0) { cw = 1024; ch = 1024 }
   if (croppedFullCanvas > 0) {
     fixes.push(`Tight-cropped ${croppedFullCanvas} full-canvas layers to opaque bounding boxes`)
   }

@@ -189,11 +189,48 @@ async function openSource(source) {
 document.getElementById('pick-file').addEventListener('change', (e) => { if (e.target.files?.length) openSource(e.target.files) })
 document.getElementById('pick-dir').addEventListener('change', (e) => { if (e.target.files?.length) openSource(e.target.files) })
 
+// A folder dropped straight from Finder / Explorer, read file by file: at most as many files as a package may hold
+// and so many folders deep, litter left out, so a drop of the wrong folder (a whole drive) stops with a message
+const DROP_MAX_FILES = 2048, DROP_MAX_DEPTH = 12
+const LITTER = (name) => name === '.DS_Store' || name === 'Thumbs.db' || name === '__MACOSX' || name.startsWith('._')
+async function readEntryFiles(entry, prefix, out, depth) {
+  if (LITTER(entry.name)) return
+  if (entry.isFile) {
+    if (out.size >= DROP_MAX_FILES) throw new Error(`That folder holds more than ${DROP_MAX_FILES} files: drop the character's own folder`)
+    const file = await new Promise((res, rej) => entry.file(res, rej))
+    out.set(prefix + entry.name, file)
+  } else if (entry.isDirectory) {
+    if (depth >= DROP_MAX_DEPTH) throw new Error(`That folder goes more than ${DROP_MAX_DEPTH} folders deep: drop the character's own folder`)
+    const reader = entry.createReader()
+    const nextPrefix = prefix + entry.name + '/'
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej))
+      if (!batch.length) break
+      for (const child of batch) await readEntryFiles(child, nextPrefix, out, depth + 1)
+    }
+  }
+}
+
+async function readDroppedSource(dt) {
+  // the drop's files and entries are only there while the event runs: take both before the first await
+  const files = dt?.files?.length ? dt.files : null
+  const items = dt?.items ? [...dt.items] : []
+  const entries = items.map((it) => (typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null)).filter(Boolean)
+  if (entries.some((e) => e.isDirectory)) {
+    const map = new Map()
+    for (const entry of entries) await readEntryFiles(entry, '', map, 0)
+    if (map.size > 0) return map
+  }
+  return files
+}
+
 stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('dragover') })
 stage.addEventListener('dragleave', () => stage.classList.remove('dragover'))
-stage.addEventListener('drop', (e) => {
+stage.addEventListener('drop', async (e) => {
   e.preventDefault(); stage.classList.remove('dragover')
-  if (e.dataTransfer?.files?.length) openSource(e.dataTransfer.files)
+  let src
+  try { src = await readDroppedSource(e.dataTransfer) } catch (err) { errEl.textContent = String(err?.message || err); repEl.textContent = 'Import failed.'; return }
+  if (src) openSource(src)
 })
 
 btnMic.onclick = async () => {

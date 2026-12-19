@@ -18,10 +18,10 @@
 //  - body: lags the head turn / tilt, breathes (shoulders + chest), optional chest spring
 import { projectedAnchor, type AnchorName, type AttachmentAnchor } from '../anchors'
 import { LIMITS, coded, keyformsFit, latticeOf, readModel, sampleField, sampleMask } from './format'
-import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
+import { CROUCH_CAM, TOP_ROOM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
   FB_HIP_BACK, FB_HIP_C, FB_HIP_IDLE, FB_HIP_K, FB_HIP_REACH, FB_HIP_SLIDE, FB_HIP_TILT, FB_SHOULDER_ANSWER, FB_WAIST,
   fitBox, fullBody, type Fit, type FullBody } from './fullbody'
-import { PARAM_RANGES, defaultParams, defaultTuning, eyeFade, ownTuning, smooth, type Params, type Tuning } from './params'
+import { OPEN_SHUT_BELOW, PARAM_RANGES, defaultParams, defaultTuning, eyeFade, ownTuning, patchAlpha, smooth, type Params, type Tuning } from './params'
 import { CHAIN_THROW, NO_EFFECTS, cloneHairField, computeTalkCoupling, createEyeJelly, createHairField, effectsOf, facialReliefZ, fullBodyHemWave, fullBodyTorsoTwist, glassesReliefZ, sampleHairLR, shoulderTwistDy, stepEyeJellyPair, stepHairField, stepSpring2, makeSpring2, type Effects, type EyeJelly, type HairFieldState, type Spring2 } from './dynamics'
 import type { ReactFace, ReactionIds, SoftRig, TouchReaction } from './parts'
 import { partsGains, partsOn, type PartsGains } from './parts-gain'
@@ -281,6 +281,9 @@ export class Puppet {
    *  edge the drawing is cut off at (half-body characters) above where `view` alone puts it: render() moves the
    *  picture down by whatever it would show */
   move = { x: 0, y: 0, s: 1 }
+  /** the share of move.s an action asks for (approach above 1, stepBack below): render() keeps the top of the figure in
+   *  view as it grows (TOP_ROOM) */
+  actS = 1
   /** the drawing reaches its bottom edge (cut off there): set on load from anchors.bottom_y (never on a full-body model) */
   cutBottom = false
   /** what the camera fits into the view on a full-body model: its head-chest frame (the default, as a half-body
@@ -453,6 +456,8 @@ export class Puppet {
   /** the blink hand-over (eyeFade): the open eye stays whole until it is a thin slit, so no see-through iris shows
    *  mid-blink. A player holds each blink shut for BLINK_HOLD with it on. false: the blink as before */
   blinkHandover = true
+  /** the model's profile.eyelids is "open_shut": each eye is drawn wide open or shut, never between (drawnOpen) */
+  private openShut = false
   /** per eye side (L / R): its iris's room toward the nose, measured at load */
   private nasal: Partial<Record<string, Nasal>> = {}
   /** the model's swinging pieces (rig.chains), simulated in update() */
@@ -618,6 +623,7 @@ export class Puppet {
 
   private build(model: ModelDef, imgs: LayerImages[], keyforms: KeyformFile | undefined, built: GLLayer[]) {
     this.model = model
+    this.openShut = model.profile?.eyelids === 'open_shut'
     this.cold = true
     // where the long hair ends (the swing's reach): the lowest hair layer's box, the drawing's bottom at most (one value for every hair
     // layer, so their weights stay one field). Twin tails that end at the chest swing to their tips, not to the picture's bottom edge
@@ -1155,7 +1161,7 @@ export class Puppet {
 
   /** how opaque an expression patch (or its brows) is drawn */
   private exprAlpha(d: LayerDef) {
-    return smooth(0.3, 0.7, d.param === 'smile' || !d.param ? this.exprOf('smile') : this.exprOf(d.param))
+    return patchAlpha(d.param === 'smile' || !d.param ? this.exprOf('smile') : this.exprOf(d.param))
   }
   /** an expression's weight as set (the smile as shown), or the touch reaction's where it shows more of it */
   private exprOf(param: string) {
@@ -1186,6 +1192,11 @@ export class Puppet {
     return d.show || d.hide || d.toggle || d.toggle_show ? this.toggleStore.layerAlpha(d, (id) => this.exprOf(id)) : 1
   }
 
+  /** how open an eye is drawn: its parameter, or on an open_shut model (profile.eyelids) wide open or shut. Every
+   *  read of an eye's openness for drawing goes through here, after any squint, so blink, idle, look, smile and face
+   *  tracking all draw one or the other */
+  private drawnOpen(open: number) { return this.openShut ? (open < OPEN_SHUT_BELOW ? 0 : 1) : open }
+
   /** whether render() will draw the layer this frame (deform() skips the rest) */
   private shown(L: GLLayer) {
     const d = L.def, role = d.role || ''
@@ -1193,7 +1204,7 @@ export class Puppet {
     if (d.group === 'body' ? this.bodyHidden : this.headHidden) return false
     if (this.moodAlpha(d) <= 0.01) return false
     if (role === 'expr' || role === 'expr_brows') return this.exprAlpha(d) > 0.01
-    if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen) > 0.01
+    if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, this.drawnOpen(role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen)) > 0.01
     if (role === 'blush') {
       let a = 0
       for (const [k, v] of Object.entries(d.blush || {})) a += v * this.exprOf(k)
@@ -1562,9 +1573,10 @@ export class Puppet {
    *  (y up). A half-body model moves the picture by their sum, as `move` always has. A full-body model (anchors.body)
    *  keeps its feet on the ground line: the sideways move sways it from the ankles (fbPose; render() does not slide
    *  it), a hop's crouch and the webcam's lean down (at most CROUCH_CAM) crouch it, the talking bob dips only the upper
-   *  body, only an action's flight lifts the whole figure, and a lean up is not followed (it would float) */
-  setMove(x: number, s: number, talkHop: number, actY: number, camY: number) {
-    this.move.x = x; this.move.s = s
+   *  body, only an action's flight lifts the whole figure, and a lean up is not followed (it would float). `actS`: the
+   *  share of `s` an action asks for (approach, stepBack), which render() keeps from pushing the figure's top out of view */
+  setMove(x: number, s: number, talkHop: number, actY: number, camY: number, actS = 1) {
+    this.move.x = x; this.move.s = s; this.actS = actS
     if (!this.fb) { this.move.y = talkHop + actY + camY; this.crouch = 0; this.dip = 0; return }
     this.move.y = Math.max(0, actY)
     this.crouch = Math.min(0, actY) + Math.max(-CROUCH_CAM, Math.min(0, camY))
@@ -1654,7 +1666,8 @@ export class Puppet {
     }
     // the hair wave's L/R springs and the eye jelly (dynamics.ts)
     stepHairField(this.hairField, dt, this.time, P, this.tuning, R.hair, D, R.wind, lim, this.physicsScale, this.fx.hairWave, vx, vy, dv.ax, dv.ay, !!this.fb)
-    stepEyeJellyPair(this.jelly, dt, P, Math.max(40, A.face[2] - A.face[0]), vx, vy, this.physicsScale, this.fx.jelly)
+    const eyesP = this.openShut ? { ...P, eyeLOpen: this.drawnOpen(P.eyeLOpen), eyeROpen: this.drawnOpen(P.eyeROpen) } : P
+    stepEyeJellyPair(this.jelly, dt, eyesP, Math.max(40, A.face[2] - A.face[0]), vx, vy, this.physicsScale, this.fx.jelly)
     this.stepSway(dt)
   }
 
@@ -1668,7 +1681,7 @@ export class Puppet {
     this.toggleStore.step(dt)
     this.stepMouth(dt)
     this.fx = effectsOf(this.tuning, this.model.profile?.id === 'mascot', this.keys.length > 0, this.physicsScale)
-    this.lashSpring.trigger(dt, P.eyeLOpen, P.eyeROpen, this.lidCurveActive, this.fx.lash, this.physicsScale)
+    this.lashSpring.trigger(dt, this.drawnOpen(P.eyeLOpen), this.drawnOpen(P.eyeROpen), this.lidCurveActive, this.fx.lash, this.physicsScale)
     // inputs never leave their range (webcam yaw can overshoot); the rig maps the range to a modest turn
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))) // sub-step physics for stability
@@ -1806,12 +1819,13 @@ export class Puppet {
       const role = d.role || ''
       const eyeSide = role.endsWith('_L') ? 'L' : role.endsWith('_R') ? 'R' : ''
       const isEye = role.startsWith('eye_') || role.startsWith('iris_') || role.startsWith('shine_')
-      const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
+      const open = eyeSide === 'L' ? this.drawnOpen(P.eyeLOpen) : eyeSide === 'R' ? this.drawnOpen(P.eyeROpen) : 1
       const jEye = jellyOn && (eyeSide === 'L' || eyeSide === 'R') ? this.jelly[eyeSide] : null
       // Fade happy squint to 0 as the lid closes so rapid double-blinks always shut 100% tight;
       // upper-lid reopen bounce (lashOff / jEye.lo) applies strictly above the lid pivot (`y < py`) so lower lashes stay anchored!
+      // (on an open_shut model the smile's squint leaves the open eye open: snapped again)
       const openEff = role.startsWith('eye_')
-        ? Math.min(1.06, Math.max(0, open - talkC.eyeHappySquint * smooth(0.25, 0.75, open)))
+        ? this.drawnOpen(Math.min(1.06, Math.max(0, open - talkC.eyeHappySquint * smooth(0.25, 0.75, open))))
         : open
       const squash = 0.12 + 0.88 * openEff
       const iris = role.startsWith('iris_')
@@ -2226,16 +2240,34 @@ export class Puppet {
     const offY = (k: number, y: number) => (this.focusHead ? -(hd.cy + hd.ry * 0.15) * (2 * k) / h : -cy2 * k / h) + this.panY - 2 * y
     const bottom = (k: number, oy: number) => -(MH * (2 * k) / h + oy)
     const base = Math.min(w / BW, h / BH) * this.zoom
-    const s = base * V.s * M.s
-    const sx = (2 * s) / w, sy = (2 * s) / h
-    let oy = offY(s, V.y + M.y)
-    if (this.cutBottom) {  // automatic movement shows no more of the cut edge than the user's placement does
-      const allowed = Math.max(bottom(base * V.s, offY(base * V.s, V.y)), -1)
-      oy += Math.max(0, bottom(s, oy) - allowed)
+    const allowed = this.cutBottom ? Math.max(bottom(base * V.s, offY(base * V.s, V.y)), -1) : 0
+    const feet = !!this.fb && !F && !this.focusHead
+    const place = (k: number) => {
+      let o = offY(k, V.y + M.y)
+      // automatic movement shows no more of the cut edge than the user's placement does
+      if (this.cutBottom) o += Math.max(0, bottom(k, o) - allowed)
+      // the whole figure scales with the webcam's distance about the ground line, where it stands (other shots about
+      // their centre, as a half-body picture)
+      if (feet) o += (MH - 2 * this.fb!.groundY) * (k - base * V.s) / h
+      return o
     }
-    // the whole figure scales with the webcam's distance about the ground line, where it stands (other shots about
-    // their centre, as a half-body picture)
-    if (this.fb && !F && !this.focusHead && M.s !== 1) oy += (MH - 2 * this.fb.groundY) * (s - base * V.s) / h
+    let s = base * V.s * M.s, oy = place(s)
+    // an action's growth (approach) keeps the top of the figure in view, TOP_ROOM below the edge, or no higher than
+    // where it was without it when it is closer than that; a shot that already cuts the top off (a close-up) is left as it is.
+    // With its feet in view the figure grows only as far as that; cut at the bottom (half-body, or a shot down to the
+    // knees or the chest), it moves down instead and the move keeps its size
+    if (this.actS > 1) {
+      const top = (k: number, o: number) => -(A.top_y * 2 * k / h + o)
+      const k0 = s / this.actS, t0 = top(k0, place(k0)), lim = Math.max(t0, 1 - 2 * TOP_ROOM)
+      if (t0 < 1 && top(s, oy) > lim) {
+        if (feet) {
+          let lo = k0, hi = s
+          for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (top(m, place(m)) > lim) hi = m; else lo = m }
+          s = lo; oy = place(s)
+        } else oy += top(s, oy) - lim
+      }
+    }
+    const sx = (2 * s) / w, sy = (2 * s) / h
     // a full-body model takes the sideways move as a sway from the ankles (fbPose): sliding it would slide the feet
     const ox = (this.focusHead ? -hd.cx * sx : -cx2 * s / w) + 2 * (V.x + (this.fb ? 0 : M.x))
     gl.uniform4f(this.uView, sx, sy, ox, oy)
@@ -2364,13 +2396,13 @@ export class Puppet {
       }
       if (role.startsWith('lid_')) {
         // closed lashes only appear in the last part of the blink
-        const open = role === 'lid_L' ? P.eyeLOpen : P.eyeROpen
+        const open = this.drawnOpen(role === 'lid_L' ? P.eyeLOpen : P.eyeROpen)
         const a = 1 - smooth(0.05, 0.35, open)
         if (a > 0.01) this.drawLayer(L, L.tex, a * ma)
         continue
       }
       if (role.startsWith('eye_')) {
-        const open = role === 'eye_L' ? P.eyeLOpen : P.eyeROpen
+        const open = this.drawnOpen(role === 'eye_L' ? P.eyeLOpen : P.eyeROpen)
         this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover) * ma) // squash, don't fade: fading ghosts the lashes
         L.stencilRef = 0
         if (L.mask && L.maskCh < 0) {  // its iris at rest (or softIris off): the stencil, as built
@@ -2395,7 +2427,7 @@ export class Puppet {
       }
       if (role.startsWith('iris_') || role.startsWith('shine_')) {
         const parent = d.clip ? this.byId.get(d.clip) : undefined
-        const open = role.endsWith('_L') ? P.eyeLOpen : P.eyeROpen
+        const open = this.drawnOpen(role.endsWith('_L') ? P.eyeLOpen : P.eyeROpen)
         const alpha = eyeFade(open, this.blinkHandover) * ma
         if (parent && parent.maskCh >= 0) {  // off its patch: times the whites drawn for it this frame (drawMasks)
           const c = parent.maskCh
@@ -2593,7 +2625,7 @@ export class Puppet {
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
     this.reactFaces = []; this.pressN = 0
-    this.lashSpring.reset(this.params.eyeLOpen, this.params.eyeROpen)
+    this.lashSpring.reset(this.drawnOpen(this.params.eyeLOpen), this.drawnOpen(this.params.eyeROpen))
   }
 
   snapshot(): string { return this.canvas.toDataURL('image/png') }
