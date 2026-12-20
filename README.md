@@ -134,7 +134,22 @@ Made something with it? Show us on [Discord](https://discord.gg/ac5qF36T2H) or [
 
 ## Plays well with
 
-`@livliv-dev/player/import` reads layered `.psd` files, `.k2d` bundles, and layered character folders from open-source tools including [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio), [live2d-forge](https://github.com/pengx17/live2d-forge), [Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter), [daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio), [KomaRig](https://github.com/haskaomni/koma-rig), [nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig), [Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor), [nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio), [Live2D-like](https://github.com/kumi0708/Live2D-like), and [nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground), all parsed client-side. Bring your own artwork and follow each project's licence.
+`@livliv-dev/player/import` parses layered `.psd` files, `.k2d` bundles, and layered character folders client-side from open-source character tools:
+
+- **[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)** — 47-layer Nano Banana 3 studio with its own WebGL2 physics preview and local 52-point face tracking.
+- **[live2d-forge](https://github.com/pengx17/live2d-forge)** — CLI pipeline turning a single illustration into layered PSDs and `.k2d` character bundles.
+- **[KomaRig](https://github.com/haskaomni/koma-rig)** — Browser workbench for splitting parts, rigging, and exporting layered character packs.
+- **[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)** — High-resolution Nano Banana 3 splitter exporting up to 70 layers as 2K–8K PSDs and `.l2dproj.zip` packs.
+- **[i-See-through](https://github.com/atemoyacode-sudo/i-See-through)** — Fast local CPU splitter (four compact ONNX models) exporting 24 See-through layers and depth maps without a GPU or API key.
+- **[live2d-from-image](https://github.com/shino369/live2d-from-image)** — Agent Skill and CLI pipeline for layer alignment, overlap QA, and building full `.moc3` / VTube Studio rigs via PSD2Live.
+- **[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)** — 54-layer browser studio exporting structured part folders and project ZIPs.
+- **[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)** — 38-layer decomposition studio with transparent desktop pet and OBS source modes.
+- **[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)** — 25-part RGBA splitter paired with a zero-dependency WebGL2 viewer.
+- **[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)** — Browser Live2D-style character studio with optional Nano Banana 3 layer splitting.
+- **[Live2D-like](https://github.com/kumi0708/Live2D-like)** — Lightweight mesh-deformation viewer with FFT-based automatic part alignment.
+- **[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground)** — Interactive Nano Banana 3 transparent-layer playground with sidecar closed-eye layers and 3D layer inspection.
+
+All imports run locally in the browser. Bring your own artwork and follow each project's licence.
 
 <details>
 <summary><b>The fine print</b>: character licence, AI, Live2D, embedding, developing</summary>

@@ -27,7 +27,7 @@ export type { TouchReaction } from './runtime/parts'
 import type { TouchReaction } from './runtime/parts'
 
 /** this package's version */
-export const VERSION = '0.7.3'
+export const VERSION = '0.7.4'
 
 /** where a model comes from: the URL of its model.json, of the folder holding it, or of a .livliv package (relative URLs
  *  resolve against the page); a .livliv package itself (a File or Blob: a ZIP of the folder); or its files: a FileList /

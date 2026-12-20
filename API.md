@@ -174,7 +174,7 @@ top; it never writes them back, so a value you set stays until you change it.
 | `browLY`, `browRY` | -1..1 | brows down / up |
 | `mouthOpen` | 0..1 | mouth (closed, half, open frames) |
 | `vowel` | -1..1 | mouth shape while open: round (o, u) at -1, wide (i, e) at +1, where the model has those frames |
-| `smile` | 0..1 | the smile expression |
+| `smile` | 0..1 | the smile expression. On a LivLiv model its own eyes switch in near 0.5 (a short fade) instead of fading in with the rest of it, so a smile held part of the way shows one pair of eyes |
 | `bodyX`, `bodyZ` | -10..10 | body turn and lean |
 | `breath` | 0..1 | breathing |
 
@@ -189,8 +189,10 @@ not a number counts as the default.
   neutral). Returns false for an id the model doesn't have. `options.speed`: how fast it eases, 1 by default (as in
   0.7.2), 2 twice as fast, 0 at once (0.25 to 4). `options.blink`: a blink across a switch from neutral (the expression
   comes in while the eyes are shut) or back to it, with `idle` on and no face tracking. On a LivLiv model, going from
-  one expression straight to another keeps the old face until the new one is in (at most 0.28 s), and a smile under an
-  expression (the idle's, face tracking's, `params.smile`) gives way as far as its patches are drawn.
+  one expression straight to another keeps the old face while the new one comes in, three times as fast, until it is
+  in (0.72, or 0.9 of its weight) or at most 0.12 s, and then the old one goes twice as fast: a switch is over in about
+  0.1 s, with no neutral frame between. A smile neither waits nor is waited for; a smile under an expression (the
+  idle's, face tracking's, `params.smile`) gives way as far as its patches are drawn.
 - `expressions[].hotkey`: the key a LivLiv model's owner suggests for that expression, `"1"` to `"9"`, when the model
   names one. VRM and PNGTuber characters have none. See [Streaming](#streaming).
 - `act(action, strength = 1)`: a short move over whatever else drives the character: `'nod'`, `'shake'`, `'tilt'`, `'hop'`, `'shy'`.

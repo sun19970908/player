@@ -21,7 +21,9 @@ import { LIMITS, coded, keyformsFit, latticeOf, readModel, sampleField, sampleMa
 import { CROUCH_CAM, TOP_ROOM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
   FB_HIP_BACK, FB_HIP_C, FB_HIP_IDLE, FB_HIP_K, FB_HIP_REACH, FB_HIP_SLIDE, FB_HIP_TILT, FB_SHOULDER_ANSWER, FB_WAIST,
   fitBox, fullBody, type Fit, type FullBody } from './fullbody'
-import { OPEN_SHUT_BELOW, PARAM_RANGES, defaultParams, defaultTuning, eyeFade, ownTuning, patchAlpha, smooth, type Params, type Tuning } from './params'
+import {
+  OPEN_SHUT_BELOW, PARAM_RANGES, SMILE_EYES, defaultParams, defaultTuning, eyeFade, ownTuning, patchAlpha, smileEyesAlpha, smileEyesShown, smooth, stepSmileEyes, type Params, type Tuning,
+} from './params'
 import { CHAIN_THROW, NO_EFFECTS, cloneHairField, computeTalkCoupling, createEyeJelly, createHairField, effectsOf, facialReliefZ, fullBodyHemWave, fullBodyTorsoTwist, glassesReliefZ, sampleHairLR, shoulderTwistDy, stepEyeJellyPair, stepHairField, stepSpring2, makeSpring2, type Effects, type EyeJelly, type HairFieldState, type Spring2 } from './dynamics'
 import type { ReactFace, ReactionIds, SoftRig, TouchReaction } from './parts'
 import { partsGains, partsOn, type PartsGains } from './parts-gain'
@@ -96,6 +98,9 @@ interface GLLayer {
    *  were drawn into this frame, -1 none (the stencil) */
   soft: number
   maskCh: number
+  /** a smile patch (role expr, the smile's): each eye's zone, where its own eyes switch (SMILE_EYES): centre and half
+   *  size in its texture coordinates, left eye then right (a side without eye layers lies far off) */
+  eyeZone?: Float32Array
   /** per keyform (Puppet.keys order): how far each vertex sits from where the rig alone puts it at that key pose */
   kf?: (Float32Array | null)[]
   /** the chains bending it (LayerDef.bones), and for brows over chained bangs the bangs' chains (alt) */
@@ -131,12 +136,18 @@ void main(){ vUv=aUv; vPos=aPos; vec2 p=aPos*uView.xy+uView.zw; gl_Position=vec4
  *  4: the hair's ring of light (luminance-adaptive, ink-preserving), added to the colour as far as the canvas is covered
  *  there (blendFuncSeparate(DST_ALPHA, ONE, ZERO, ONE)), so a see-through canvas's half-covered hair tips stay premultiplied;
  *  5: 2.5D directional 3D face-turn far-cheek multiplicative shading (clipped to face silhouette);
- *  6: subtle upper-eyelid eye-socket depth shadow (multiplicative, clipped under shine_*) */
+ *  6: subtle upper-eyelid eye-socket depth shadow (multiplicative, clipped under shine_*);
+ *  7: the smile patch with its eyes switched on their own: uZone instead of uAlpha within each eye's zone (uEyes: centre
+ *  and half size in the patch's texture coordinates, a rounded box), fading back to uAlpha by SMILE_EYES.soft */
 const FS = `#version 300 es
 precision mediump float; in vec2 vUv; in vec2 vPos; uniform sampler2D uTex; uniform float uAlpha; uniform float uCut; out vec4 o;
 uniform int uMode; uniform sampler2D uMask; uniform highp ivec2 uMaskOff; uniform vec4 uMaskSel; uniform float uSoft; uniform vec4 uLight;
+uniform vec4 uEyes[2]; uniform float uZone;
 void main(){ vec4 c=texture(uTex,vUv); if(c.a<uCut) discard;
   if(uMode==1){ o=vec4(c.a); return; }
+  if(uMode==7){ float z=0.;
+    for(int i=0;i<2;i++){ vec2 q=abs(vUv-uEyes[i].xy)/uEyes[i].zw; q*=q; q*=q; z=max(z,1.-smoothstep(1.,${SMILE_EYES.soft.toFixed(2)},sqrt(sqrt(q.x+q.y)))); }
+    o=c*mix(uAlpha,uZone,z); return; }
   if(uMode==3){ float a=c.a*uAlpha; o=vec4(0.48*a,0.76*a,0.68*a,0.); return; }
   if(uMode==4){
     vec2 q=(vPos-uLight.xy)/uLight.zw;
@@ -242,6 +253,7 @@ export class Puppet {
   prog: WebGLProgram
   uView: WebGLUniformLocation; uAlpha: WebGLUniformLocation; uTex: WebGLUniformLocation; uCut: WebGLUniformLocation
   uMode: WebGLUniformLocation; uMaskOff: WebGLUniformLocation; uMaskSel: WebGLUniformLocation; uSoft: WebGLUniformLocation; uLight: WebGLUniformLocation
+  uEyes: WebGLUniformLocation; uZone: WebGLUniformLocation
   /** softIris: the whites of the eyes whose iris moved, drawn as they show this frame over the eyes' box (a channel
    *  each), and that box's size as allocated (it only grows) */
   maskFb: WebGLFramebuffer | null = null
@@ -330,6 +342,14 @@ export class Puppet {
   expr: Record<string, number> = {}
   /** displayed smile: eases toward params.smile so switching it never pops */
   smileShown = 0
+  /** the smile patch's own eyes: how far they are switched in (0..1), and whether toward in (stepSmileEyes) */
+  private smileEyes = 0
+  private smileEyesOn = false
+  /** and how opaque they are drawn (smileEyesShown), at the smile shown then (smileEyesW); the touch reaction's smile as
+   *  asked for (0: none) */
+  private smileEyesDrawn = 0
+  private smileEyesW = 0
+  private reactSmile = 0
   /** toggle slots declared by the loaded model (toggles.ts), orthogonal to expressions */
   private toggleStore = new ToggleStore()
   /** brow transparency & 3-point curve shaping (model.brow_style or setBrowStyle()) */
@@ -495,6 +515,8 @@ export class Puppet {
     this.uMaskSel = gl.getUniformLocation(p, 'uMaskSel')!
     this.uSoft = gl.getUniformLocation(p, 'uSoft')!
     this.uLight = gl.getUniformLocation(p, 'uLight')!
+    this.uEyes = gl.getUniformLocation(p, 'uEyes')!
+    this.uZone = gl.getUniformLocation(p, 'uZone')!
     gl.useProgram(p)
     gl.uniform1i(gl.getUniformLocation(p, 'uMask'), 1)
   }
@@ -606,7 +628,8 @@ export class Puppet {
       C.W = [...o.W]; C.V = [...o.V]; C.acc = [...o.acc]; C.rho = o.rho; C.started = o.started; C.moving = o.moving; C.phase = o.phase
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
-      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown,
+      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown, smileEyes: b.smileEyes, smileEyesOn: b.smileEyesOn,
+      smileEyesDrawn: b.smileEyesDrawn, smileEyesW: b.smileEyesW, reactSmile: b.reactSmile,
       hairField: cloneHairField(b.hairField), jelly: { L: { ...b.jelly.L }, R: { ...b.jelly.R } } })
     this.lashSpring.carry(b.lashSpring)
     this.toggleStore.carry(b.toggleStore)
@@ -678,6 +701,27 @@ export class Puppet {
       const irisL = this.layers.find((L) => L.def.role === `iris_${side}`)
       if (!irisL) continue
       for (const L of this.layers) if (L.def.role === `shine_${side}`) L.irisRef = irisL
+    }
+    // a smile patch's eyes switch on their own (SMILE_EYES) over each eye's layers (the open eye, its iris and highlights,
+    // the closed lashes), a little beyond their box: the smile's closed eyes are drawn there
+    for (const P of this.layers) {
+      const pd = P.def
+      if (pd.role !== 'expr' || (pd.param && pd.param !== 'smile') || !(pd.w > 0 && pd.h > 0)) continue
+      const z = new Float32Array(8)
+      let any = false
+      ;['L', 'R'].forEach((side, k) => {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        for (const E of this.layers) {
+          const r = E.def.role
+          if (r !== `eye_${side}` && r !== `lid_${side}` && r !== `iris_${side}` && r !== `shine_${side}`) continue
+          x0 = Math.min(x0, E.def.x); y0 = Math.min(y0, E.def.y); x1 = Math.max(x1, E.def.x + E.def.w); y1 = Math.max(y1, E.def.y + E.def.h)
+        }
+        if (!(x1 > x0 && y1 > y0)) { z.set([-9, -9, 1, 1], 4 * k); return }
+        const g = 1 + SMILE_EYES.margin
+        z.set([((x0 + x1) / 2 - pd.x) / pd.w, ((y0 + y1) / 2 - pd.y) / pd.h, ((x1 - x0) / 2) * g / pd.w, ((y1 - y0) / 2) * g / pd.h], 4 * k)
+        any = true
+      })
+      if (any) P.eyeZone = z
     }
     this.lidCurveActive = false
     if (this.lidCurve && lidCurveFits(model)) {
@@ -1163,6 +1207,10 @@ export class Puppet {
   private exprAlpha(d: LayerDef) {
     return patchAlpha(d.param === 'smile' || !d.param ? this.exprOf('smile') : this.exprOf(d.param))
   }
+  /** how opaque a smile patch's own eyes are drawn (its eyeZone), `a` the rest of it (exprAlpha); a patch without: a */
+  private eyesAlpha(L: GLLayer, a: number) {
+    return L.eyeZone ? smileEyesAlpha(this.smileEyesDrawn, a) : a
+  }
   /** an expression's weight as set (the smile as shown), or the touch reaction's where it shows more of it */
   private exprOf(param: string) {
     const v = param === 'smile' ? this.smileShown : this.expr[param] ?? 0
@@ -1203,7 +1251,8 @@ export class Puppet {
     if (this.hidden.has(d.id)) return false
     if (d.group === 'body' ? this.bodyHidden : this.headHidden) return false
     if (this.moodAlpha(d) <= 0.01) return false
-    if (role === 'expr' || role === 'expr_brows') return this.exprAlpha(d) > 0.01
+    if (role === 'expr') { const a = this.exprAlpha(d); return Math.max(a, this.eyesAlpha(L, a)) > 0.01 }
+    if (role === 'expr_brows') return this.exprAlpha(d) > 0.01
     if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, this.drawnOpen(role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen)) > 0.01
     if (role === 'blush') {
       let a = 0
@@ -1699,6 +1748,12 @@ export class Puppet {
       if (soft?.shifts.length) this.stepShift(subDt, t, gains!.cheek, gains!.mass)
     }
     if (S?.hasCheeks || this.reactFaces.length) this.stepReaction(dt, gains?.cheek ?? 0)
+    else this.reactSmile = 0  // (one carried from a character with cheeks to one without goes with them)
+    // the smile's own eyes, from the smile as this frame draws it (the touch reaction's included, stepped just above)
+    const smileW = this.exprOf('smile')
+    ;[this.smileEyes, this.smileEyesOn] = stepSmileEyes(this.smileEyes, this.smileEyesOn, smileW, dt)
+    this.smileEyesDrawn = smileEyesShown(this.smileEyesDrawn, this.smileEyes, smileW, Math.max(P.smile, this.reactSmile), dt, this.smileEyesW)
+    this.smileEyesW = smileW
     if (mesh) this.deform(gains)
   }
 
@@ -2024,6 +2079,7 @@ export class Puppet {
    *  goes */
   private stepReaction(dt: number, cheekGain = partsGains(this.tuning).cheek) {
     const S = this.soft
+    this.reactSmile = 0
     if (!(S?.hasCheeks ?? S?.shifts.some((R) => R.kind === 'cheek'))) { this.reactFaces = []; return }
     const ids = this.touchIds()
     // the cheeks off, or a reaction with nothing this model shows: none at once (a frame as without them)
@@ -2035,6 +2091,7 @@ export class Puppet {
     const keep = Math.max(0, Math.min(1, 1 - (this.away || 0)))
     const on = id !== null ? reactionOn(this.time, t, held, this.touchReaction, other) * keep : 0
     this.reactFaces = stepReactions(this.reactFaces, id, on, dt)
+    this.reactSmile = id === 'smile' ? on : 0
   }
   /** the touch reaction's face on top and its weight as shown now; null when none shows */
   get touchReactionShown(): { expression: string; weight: number } | null {
@@ -2369,10 +2426,18 @@ export class Puppet {
         continue
       }
       if (role === 'expr') {
-        const a = exprShown(d)
+        const a = exprShown(d), e = this.eyesAlpha(L, a)
         // while talking, the patch without its own mouth: the face's neutral skin under the talking mouth, never the
         // expression's grin round it. Builds before it keep the whole patch, with the mouth drawn over it
-        if (a > 0.01) this.drawLayer(L, this.talkLeft > 0 && L.talk ? L.talk : L.tex, a * ma)
+        const tex = this.talkLeft > 0 && L.talk ? L.talk : L.tex
+        if (e === a) { if (a > 0.01) this.drawLayer(L, tex, a * ma) } else if (Math.max(a, e) > 0.01) {
+          // a smile patch between hidden and whole: its eyes as switched (SMILE_EYES), the rest of it as weighed
+          gl.uniform1i(this.uMode, 7)
+          gl.uniform4fv(this.uEyes, L.eyeZone!)
+          gl.uniform1f(this.uZone, e * ma)
+          this.drawLayer(L, tex, (a > 0.01 ? a : 0) * ma)
+          gl.uniform1i(this.uMode, 0)
+        }
         continue
       }
       if (role === 'expr_brows') {
@@ -2624,7 +2689,7 @@ export class Puppet {
     this.fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
-    this.reactFaces = []; this.pressN = 0
+    this.reactFaces = []; this.pressN = 0; this.reactSmile = 0
     this.lashSpring.reset(this.drawnOpen(this.params.eyeLOpen), this.drawnOpen(this.params.eyeROpen))
   }
 

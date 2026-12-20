@@ -284,12 +284,13 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   private expr: Record<string, number> = {}
   private exprId: string | null = null
   private exprDelay = 0
+  /** a switch from one expression shown straight to another (2D): the one just left, held at most exprHold s more while
+   *  the new one comes in, then going (exprGoing) faster than one let go of by itself (setExpression) */
   private exprHold = 0
-  /** the face being switched away from, held while the new one comes in (a 2D patch; a smile is smileHold) */
   private exprPrev: string | null = null
+  private exprGoing: string | null = null
   private exprRate = 8
   private smile = 0
-  private smileHold = 0
   private raf = 0
   private last = 0
   private frameRate = Infinity
@@ -503,7 +504,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
    *  @internal */
   protected neutral(go = false, has: (id: string) => boolean = () => false) {
     this.replaying = false
-    this.exprDelay = 0; this.exprHold = 0; this.exprPrev = null; this.exprRate = 8; this.smileHold = 0
+    this.exprDelay = 0; this.exprHold = 0; this.exprPrev = null; this.exprGoing = null; this.exprRate = 8
     if (go) {
       if (this.exprId && !has(this.exprId)) this.exprId = null
       for (const k of Object.keys(this.expr)) if (!has(k)) delete this.expr[k]
@@ -521,7 +522,12 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
 
   /** Shows an expression (an id from `expressions`), easing over from the one before; null goes back to neutral.
    *  weight: how strongly, 0..1; options: its speed and a blink across it (ExpressionOptions). False when the model has
-   *  no such expression */
+   *  no such expression. On a 2D character each expression is a whole face drawn over the character's, so easing two at
+   *  once shows the character's own face between them: from one expression shown straight to another, the one just left
+   *  is kept as it is while the new one comes in (3 times as fast) to min(0.72, 0.9 × its weight), at most 0.12 s, then
+   *  goes twice as fast; let go at once when dozing or a move with a face of its own hides them. A switch is over in
+   *  about 0.1 s at the default speed. A smile neither waits nor is waited for (the smile gives way under the patches),
+   *  and from neutral and back to it every frame is as in 0.7.2 */
   setExpression(id: string | null, weight = 1, options?: ExpressionOptions): boolean {
     if (id !== null && !this.expressions.some((e) => e.id === id)) return false
     const w = clamp(weight, 0, 1)
@@ -530,13 +536,13 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const nextId = w > 0 ? id : null
     const sp = options?.speed, instant = sp === 0
     this.exprRate = instant ? Infinity : 8 * (typeof sp === 'number' && Number.isFinite(sp) && sp > 0 ? clamp(sp, 0.25, 4) : 1)
-    // 2D overlay patches hold the outgoing face until the incoming one covers it so no neutral frame leaks between them
-    if (this.overlayExpressions && !instant && wasShowing && nextId !== null && nextId !== prevId && w > 0.02) {
-      this.exprHold = 0.28
-      this.exprPrev = prevId === 'smile' ? null : prevId
-      this.smileHold = prevId === 'smile' ? this.smile : 0
+    // 2D: the expression just left waits for the new one (no neutral frame between them); a smile neither waits nor is
+    // waited for (0.7.3 held it, and the old face 0.28 s: it lagged, and showed a laughing eye over a sad mouth)
+    if (this.overlayExpressions && !instant && wasShowing && prevId !== 'smile' && nextId !== null && nextId !== 'smile'
+      && nextId !== prevId && w > 0.02) {
+      this.exprHold = 0.12; this.exprPrev = prevId; this.exprGoing = null
     } else {
-      this.exprHold = 0; this.exprPrev = null; this.smileHold = 0
+      this.exprHold = 0; this.exprPrev = null
     }
     if (options?.blink && !instant && this.idle && !this.was.tracked && !this.actions.away) {
       if (!wasShowing && nextId !== null && w > 0.02) { this.idler.blink(this.clock - 1e-3); this.exprDelay = 0.08 }
@@ -651,6 +657,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const expr = this.shownExpr
     for (const key of Object.keys(expr)) delete expr[key]
     for (const [key, w] of Object.entries(pose.expr ?? {})) expr[key] = clamp(finite(w, 0), 0, 1)
+    this.exprHold = 0; this.exprPrev = null; this.exprGoing = null  // a switch under way was between the faces it replaced
     if (pose.toggles && typeof pose.toggles === 'object') this.applyToggles(pose.toggles)
     this.replaying = true; this.replaySize = size ?? null
     this.renderSize = this.replaySize
@@ -728,7 +735,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const suppress = Math.max(A.awayW, faceW)
     const visible = 1 - suppress
     // (dozing takes the smile back with its own pose below, as in 0.7.2: only a live-face move ducks it here)
-    const smileTarget = (delayed ? 0 : Math.max(this.smile, this.smileHold)) * (1 - faceW)
+    const smileTarget = (delayed ? 0 : this.smile) * (1 - faceW)
     // 2D: a smile under the expression patches (the idle's, the tracker's, the page's) shows through them as a second pair
     // of smile eyes, so it gives way as far as they are drawn: all of it under a whole patch, none under a faint one
     if (this.overlayExpressions) {
@@ -744,24 +751,26 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     // expressions ease in and out (one no longer shown eases back to 0); dozing and live-face moves duck overlay patches
     const activeW = activeId && activeId !== 'smile' ? (this.expr[activeId] ?? 0) : 0
     if (activeId && activeId !== 'smile' && !(activeId in E)) E[activeId] = 0
-    const step = this.exprRate === Infinity ? 1 : Math.min(1, dt * this.exprRate)
+    const rate = this.exprRate
     if (this.exprHold > 0) {
       this.exprHold = Math.max(0, this.exprHold - dt)
-      const ready = activeId === 'smile'
-        ? this.exprHold <= 0.1
-        : activeId === null || (E[activeId] ?? 0) >= Math.min(0.72, activeW * 0.9)
-      if (ready || this.exprHold === 0 || suppress > 0.05) { this.exprHold = 0; this.exprPrev = null; this.smileHold = 0 }
+      const ready = activeId === null || (E[activeId] ?? 0) >= Math.min(0.72, activeW * 0.9)
+      if (ready || this.exprHold === 0 || suppress > 0.05) { this.exprGoing = this.exprPrev; this.exprHold = 0; this.exprPrev = null }
     }
-    // only the face just switched away from waits (one from before it fades as usual)
-    const held = this.overlayExpressions && this.exprHold > 0 ? this.exprPrev : null
+    // only the face just switched away from waits (one from before it fades as usual); the new one comes in 3 times as
+    // fast meanwhile, and the one let go goes twice as fast until its patches are hidden
+    const held = this.overlayExpressions && this.exprHold > 0 ? this.exprPrev : null, coming = held !== null ? activeId : null
     for (const k in E) {
       const isTarget = k === activeId
       if (k === held && !isTarget) continue
       const goal = isTarget ? activeW * visible : 0
-      const next = E[k] + (goal - E[k]) * step
+      const r = k === coming ? 3 : k === this.exprGoing && !isTarget ? 2 : 1
+      const next = E[k] + (goal - E[k]) * (rate === Infinity ? 1 : Math.min(1, dt * rate * r))
+      if (k === this.exprGoing && (next < 0.3 || isTarget)) this.exprGoing = null
       if (!isTarget && next < 0.002 && goal === 0) delete E[k]
       else E[k] = next
     }
+    if (this.exprGoing !== null && !(this.exprGoing in E)) this.exprGoing = null
     // what the drivers wrote, kept to numbers (a NaN would stay in a full-body character's springs for good)
     const M = f.move
     M.x = finite(M.x, 0); M.y = finite(M.y, 0); M.s = finite(M.s, 1); f.talk = finite(f.talk, 0)

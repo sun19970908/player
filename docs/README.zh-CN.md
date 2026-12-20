@@ -126,7 +126,22 @@ await loadAny(player, input.files[0])   // 一个分层 .psd：马上就能动
 
 ## 兼容生态
 
-`@livliv-dev/player/import` 可直接在浏览器本地解析分层 `.psd`、`.k2d` 以及来自开源拆件工具的分层角色包，包括 [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)、[live2d-forge](https://github.com/pengx17/live2d-forge)、[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)、[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)、[KomaRig](https://github.com/haskaomni/koma-rig)、[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)、[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)、[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)、[Live2D-like](https://github.com/kumi0708/Live2D-like) 与 [nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground)——全部纯前端格式解析，请使用自己的角色素材并遵守各项目协议。
+`@livliv-dev/player/import` 可直接在浏览器本地解析来自以下开源角色工具的分层 `.psd`、`.k2d` 与分件角色包：
+
+- **[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)**：47 层 Nano Banana 3 拆件工作台，自带 WebGL2 物理预览与本地 52 点面捕。
+- **[live2d-forge](https://github.com/pengx17/live2d-forge)**：单图转角色命令行工具，输出分层 PSD 与 `.k2d` 角色包。
+- **[KomaRig](https://github.com/haskaomni/koma-rig)**：浏览器端拆件与绑骨工作台，可导出结构化分层资产包。
+- **[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)**：高分辨率 Nano Banana 3 拆件工具，支持最多 70 层、2K–8K PSD 与 `.l2dproj.zip` 导出。
+- **[i-See-through](https://github.com/atemoyacode-sudo/i-See-through)**：纯 CPU 本地快速拆件工具（4 个轻量 ONNX 模型），无需显卡或 API Key 即可导出 24 层 See-through PSD 与深度图。
+- **[live2d-from-image](https://github.com/shino369/live2d-from-image)**：面向图层对齐、重叠质检与完整 `.moc3` / VTube Studio 绑定导出（经由 PSD2Live）的 Agent Skill 与 CLI 流水线。
+- **[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)**：54 层浏览器拆件工作台，支持导出分件文件夹与工程 ZIP。
+- **[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)**：38 层拆件与实时驱动工作台，支持透明桌宠与 OBS 透明源。
+- **[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)**：25 部件 RGBA 拆件流程，附带零依赖 WebGL2 查看器。
+- **[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)**：浏览器端类 Live2D 角色工作室，内置可选的 Nano Banana 3 拆层能力。
+- **[Live2D-like](https://github.com/kumi0708/Live2D-like)**：基于 FFT 自动对齐部件位置的轻量级网格变形与弹簧物理查看器。
+- **[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground)**：Nano Banana 3 透明图层互动游乐场，支持手绘闭眼侧车层与 3D 分层检视。
+
+所有导入均在浏览器端完成格式解析，请使用自己的角色素材并遵守各项目协议。
 
 <details>
 <summary><b>细则</b>：角色许可、AI、Live2D、嵌入、开发</summary>

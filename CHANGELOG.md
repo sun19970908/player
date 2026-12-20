@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.4
+
+On a LivLiv model, quicker switches between expressions, and a smile held part of the way shows one pair of eyes. A
+held expression, a smile of 0 or 1, blinks and the gaze draw as in 0.7.3, to the pixel, and an expression coming from
+neutral or going back to it eases every frame as in 0.7.2 and 0.7.3. Nothing to change when updating from 0.7.3.
+
+### Changed
+
+- **From one expression straight to another** (LivLiv models, `setExpression`): the new face comes in three times as
+  fast while the old one waits, until the new one is in (0.72, or 0.9 of its weight) or 0.12 s at most; then the old
+  one goes twice as fast. A switch is over in about 0.1 s, with no neutral frame between. 0.7.3 kept the old face up
+  to 0.28 s, and a smile's too: side by side that looked late, and halfway faces showed (a laughing eye over a sad
+  mouth). A smile now neither waits nor is waited for, as in 0.7.2, and still gives way under an expression's patches.
+  `options.speed` scales the rates (the 0.12 s stays), `speed: 0` still switches at once, and VRM characters ease as
+  before.
+
+### Fixed
+
+- **Two pairs of eyes in a held smile** (LivLiv models): between `smile` 0.3 and 0.7 the smile's patch, with its own
+  closed eyes, faded in over the open eyes, and both showed at once. A video, a still or a chat reply that held a smile
+  there showed it plainly. While a smile settles there, the patch's eyes now switch around each eye instead of fading:
+  in once the smile shown passes 0.52, out once it drops to 0.48, each time in a 60 ms fade; the rest of the patch (the
+  mouth, the cheeks) fades as before. A smile switched to 0 or to whole (a switch of faces, a smile let go: the smile
+  asked for is then 0.3 or less, or 0.7 or more) takes its eyes along with the rest of the patch, as in 0.7.3, so they
+  keep pace with the mouth; one that eases through the middle on its way (dozing, a tracked smile, a smoothing
+  `parameterProfile`) switches them as it passes, as a held one does. Where the patch is hidden or whole the switch has
+  no say, so a smile of 0 or 1, every other expression, blinks and the gaze draw as in 0.7.3, to the pixel (39 models,
+  11 of them full body, every pose of the release check, with the effects off and on).
+
 ## 0.7.3
 
 Twenty-six more moves for `act()`, so a chat reply can pick among a few by its emotion instead of playing the same one

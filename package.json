@@ -1,6 +1,6 @@
 {
   "name": "@livliv-dev/player",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "LivLiv Player: a lightweight 2.5D character player for the web, with lip sync and webcam face tracking. Plays LivLiv, VRM and PNGTuber characters; WebGL2, no dependencies in the core.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/livliv-dev/player#readme",

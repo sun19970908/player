@@ -476,6 +476,19 @@ try {
     console.log(`${ok ? 'ok  ' : 'FAIL'} profile.eyelids (${id}): without it a half-open eye differs from open and shut by ${r.plainHalf.join(' / ')} px and "any" by ${r.anySame}; open_shut px off the open / shut eye: ${Object.entries(r.openShut).map(([k, v]) => `${k} ${v.join('/')}`).join(', ')}`)
   }
 
+  // a smile held between hidden and whole draws one pair of eyes (see runSmileEyes): under the smile's own closed eyes
+  // (0.6, and 0.5 coming down from a whole smile) the open eye shows no more than under a whole smile; with the open
+  // eyes (0.38, 0.45, and 0.5 coming up) the smile patch draws nothing over them
+  for (const id of ['d03ft', 'k01'].filter((i) => ids.includes(i))) {
+    const r = await page.evaluate((a) => window.runSmileEyes(a), id)
+    const few = Math.max(4, r.open * 0.02), H = r.held
+    const closed = ['0.6', '0.5 from 1'].every((k) => H[k].eyes <= r.at1 + few)
+    const opened = ['0.38', '0.45', '0.5'].every((k) => H[k].patch <= few && H[k].eyes >= r.open * 0.9)
+    const ok = r.open > 100 && closed && opened
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} held smiles (${id}): open eye ${r.open} px; px of the open eye / of the smile patch over it: ${Object.entries(H).map(([k, v]) => `${k} ${v.eyes}/${v.patch}`).join(', ')}`)
+  }
+
   // the blink hand-over's switch on Player (see runBlinkSwitch)
   {
     const id = ids.find((i) => i === 'k01') ?? ids[0]

@@ -121,7 +121,22 @@ Chúng tôi đang mở mã nguồn cho bộ công cụ tạo nhân vật bằng 
 
 ## Tương thích hệ sinh thái
 
-`@livliv-dev/player/import` đọc trực tiếp file `.psd` phân lớp, gói `.k2d` và thư mục nhân vật từ các công cụ mã nguồn mở như [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio), [live2d-forge](https://github.com/pengx17/live2d-forge), [Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter), [daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio), [KomaRig](https://github.com/haskaomni/koma-rig), [nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig), [Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor), [nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio), [Live2D-like](https://github.com/kumi0708/Live2D-like) và [nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground) — tất cả đều phân tích hoàn toàn trên trình duyệt; hãy dùng tác phẩm của riêng bạn và tuân thủ giấy phép của từng dự án.
+`@livliv-dev/player/import` đọc trực tiếp file `.psd` phân lớp, gói `.k2d` và thư mục nhân vật ngay trên trình duyệt từ các công cụ mã nguồn mở sau:
+
+- **[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)** — Studio tách 47 lớp bằng Nano Banana 3 kèm xem trước vật lý WebGL2 và theo dõi khuôn mặt 52 điểm cục bộ.
+- **[live2d-forge](https://github.com/pengx17/live2d-forge)** — Công cụ CLI chuyển một tranh minh họa thành PSD phân lớp và gói nhân vật `.k2d`.
+- **[KomaRig](https://github.com/haskaomni/koma-rig)** — Không gian làm việc trên trình duyệt để tách bộ phận, gắn khung và xuất gói tài nguyên phân lớp.
+- **[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)** — Công cụ tách lớp Nano Banana 3 độ phân giải cao, xuất tối đa 70 lớp ở định dạng PSD 2K–8K và `.l2dproj.zip`.
+- **[i-See-through](https://github.com/atemoyacode-sudo/i-See-through)** — Bộ tách lớp chạy nhanh trên CPU cục bộ (4 mô hình ONNX gọn nhẹ), xuất 24 lớp See-through và bản đồ độ sâu mà không cần GPU hay API key.
+- **[live2d-from-image](https://github.com/shino369/live2d-from-image)** — Agent Skill và pipeline CLI cho căn chỉnh lớp, kiểm tra chồng lấn và rig đầy đủ ra `.moc3` / VTube Studio qua PSD2Live.
+- **[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)** — Studio 54 lớp trên trình duyệt hỗ trợ xuất thư mục bộ phận và file ZIP dự án.
+- **[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)** — Studio tách 38 lớp hỗ trợ chế độ thú cưng màn hình trong suốt và nguồn OBS.
+- **[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)** — Công cụ tách 25 bộ phận RGBA đi kèm trình xem WebGL2 không phụ thuộc thư viện ngoài.
+- **[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)** — Studio nhân vật phong cách Live2D trên trình duyệt với tùy chọn tách lớp Nano Banana 3.
+- **[Live2D-like](https://github.com/kumi0708/Live2D-like)** — Trình xem biến dạng lưới và vật lý lò xo gọn nhẹ, tự động căn chỉnh vị trí bộ phận bằng FFT.
+- **[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground)** — Sân chơi lớp trong suốt Nano Banana 3 với lớp nhắm mắt vẽ tay và chế độ soi cấu trúc lớp 3D.
+
+Mọi quá trình nhập đều chỉ phân tích định dạng ngay trên trình duyệt. Hãy dùng tác phẩm của riêng bạn và tuân thủ giấy phép của từng dự án.
 
 <details>
 <summary><b>Điều khoản nhỏ</b>: giấy phép nhân vật, AI, Live2D, nhúng, phát triển</summary>

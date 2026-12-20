@@ -828,6 +828,41 @@
     return r
   }
 
+  /** a smile held between hidden and whole (params.smile, played frame by frame): one pair of eyes, never both. `open`:
+   *  the open eye's pixels (smile 0 against the same with its eye layers hidden, over 8 levels); per held smile the
+   *  open eye's pixels still showing (`eyes`, as `open`) and the smile patch's over the open eye's place (`patch`: the
+   *  same against the patch hidden, counted where the open eye is); `at1`: the open eye's at a whole smile */
+  window.runSmileEyes = async (id) => {
+    const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+    await p.load(await filesOf(id, bare(await json(id))))
+    p.resize()
+    const pup = p.puppet
+    const eyes = pup.layers.filter((L) => /^(eye|iris|shine)_/.test(L.def.role || '')).map((L) => L.def.id)
+    const patch = pup.layers.filter((L) => L.def.role === 'expr').map((L) => L.def.id)
+    const hold = (v) => { for (let i = 0; i < 90; i++) { p.params.smile = v; p.draw(1 / 60) } }
+    const shot = (hide = []) => { pup.hidden = new Set(hide); p.draw(0); const px = pixels(); pup.hidden = new Set(); p.draw(0); return px }
+    const over = (a, b, where) => {
+      let n = 0
+      for (let i = 0, k = 0; i < a.length; i += 4, k++) {
+        if (where && !where[k]) continue
+        if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 8) n++
+      }
+      return n
+    }
+    hold(0)
+    const s0 = shot(), n0 = shot(eyes), place = new Uint8Array(s0.length / 4)
+    for (let i = 0, k = 0; i < s0.length; i += 4, k++) place[k] = Math.max(Math.abs(s0[i] - n0[i]), Math.abs(s0[i + 1] - n0[i + 1]), Math.abs(s0[i + 2] - n0[i + 2])) > 8 ? 1 : 0
+    const out = { open: over(s0, n0), held: {} }
+    for (const [name, v] of [['0.45', 0.45], ['0.5', 0.5], ['0.6', 0.6], ['1', 1], ['0.5 from 1', 0.5], ['0.38', 0.38]]) {
+      hold(v)
+      const s = shot()
+      out.held[name] = { eyes: over(s, shot(eyes)), patch: over(s, shot(patch), place) }
+    }
+    out.at1 = out.held['1'].eyes
+    p.dispose()
+    return out
+  }
+
   /** a model with a part to switch (model.toggles and layer.toggle; here its side hair): on a paused player it switches at
    *  once (a draw of no time shows it), a wrong call is refused; a load that fails while it is built (the GPU out of
    *  memory, as runKeep has it) keeps the part as it was, to the pixel, and a load again with continueMotion keeps it

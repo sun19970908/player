@@ -121,7 +121,22 @@ AI を使ったキャラクター制作のツール群、[プレイヤーとそ�
 
 ## 互換ツール
 
-`@livliv-dev/player/import` は、階層付き `.psd` や `.k2d` に加え、[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)・[live2d-forge](https://github.com/pengx17/live2d-forge)・[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)・[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)・[KomaRig](https://github.com/haskaomni/koma-rig)・[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)・[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)・[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)・[Live2D-like](https://github.com/kumi0708/Live2D-like)・[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground) などのオープンソースツールが出力するパーツ構成もブラウザ上でそのまま読み込めます（形式解析のみ・ご自身のキャラクター素材で各プロジェクトのライセンスに従ってお使いください）。
+`@livliv-dev/player/import` は、以下のオープンソースツールが出力する階層付き `.psd`・`.k2d`・パーツ分けフォルダーをブラウザ上でそのまま読み込めます。
+
+- **[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)**：Nano Banana 3 で 47 レイヤーに分解し、独自の WebGL2 物理プレビューとローカル 52 点フェイストラッキングを備えたスタジオ。
+- **[live2d-forge](https://github.com/pengx17/live2d-forge)**：1 枚のイラストから階層付き PSD と `.k2d` パッケージを書き出す CLI パイプライン。
+- **[KomaRig](https://github.com/haskaomni/koma-rig)**：ブラウザ上でパーツ分割からリギング、アセット書き出しまで行えるワークベンチ。
+- **[Live2D-Parts-Splitter](https://github.com/sayaka-aiart/Live2D-Parts-Splitter)**：最大 70 レイヤー・2K〜8K PSD や `.l2dproj.zip` を書き出せる高解像度 Nano Banana 3 パーツ分割ツール。
+- **[i-See-through](https://github.com/atemoyacode-sudo/i-See-through)**：軽量 ONNX モデル 4 点で CPU のみで高速動作し、GPU や API キー不要で 24 層の See-through PSD と深度マップを出力。
+- **[live2d-from-image](https://github.com/shino369/live2d-from-image)**：レイヤー位置合わせ・重なり検証から、PSD2Live 経由の本格的な `.moc3` / VTube Studio 向けリギングまで扱える Agent Skill ＆ CLI パイプライン。
+- **[daisy-live2d-studio](https://github.com/mycyg/daisy-live2d-studio)**：54 レイヤー構成のブラウザスタジオ（パーツフォルダー・プロジェクト ZIP 出力に対応）。
+- **[nano-live2d-studio](https://github.com/Return7-T/nano-live2d-studio)**：38 レイヤー分解に対応し、透過デスクトップマスコットや OBS ソースとしても使えるスタジオ。
+- **[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)**：25 パーツの RGBA 分解と依存なしの WebGL2 ビューアーを備えたツール。
+- **[Lobe Live2D Editor](https://github.com/lobehub/lobe-live2d-editor)**：Nano Banana 3 分解オプションを備えたブラウザ向け Live2D 風キャラクターエディター。
+- **[Live2D-like](https://github.com/kumi0708/Live2D-like)**：FFT によるパーツ位置の自動推定とメッシュ変形・ばね物理を備えた軽量ビューアー。
+- **[nanobanana3-live2d-playground](https://github.com/VITASID57/nanobanana3-live2d-playground)**：手描き閉じ目レイヤーや 3D レイヤー表示も楽しめる Nano Banana 3 透過レイヤープレイグラウンド。
+
+読み込みはすべてブラウザ内での形式解析のみです。ご自身のキャラクター素材で、各プロジェクトのライセンスに従ってお使いください。
 
 <details>
 <summary><b>細かいこと</b>：キャラクターのライセンス、AI、Live2D、埋め込み、開発</summary>
